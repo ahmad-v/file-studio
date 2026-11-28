@@ -557,29 +557,25 @@ mod tests {
     fn interoperates_with_par2cmdline_in_both_directions() {
         let root = tempfile::tempdir().unwrap();
         let source_dir = root.path().join("source");
-        let external_set_dir = root.path().join("external-set");
-        let rust_set_dir = root.path().join("rust-set");
         fs::create_dir(&source_dir).unwrap();
-        fs::create_dir(&external_set_dir).unwrap();
-        fs::create_dir(&rust_set_dir).unwrap();
         let source = source_dir.join("sample.bin");
         let bytes = (0usize..512 * 1024)
             .map(|index| (index.wrapping_mul(19) % 251) as u8)
             .collect::<Vec<_>>();
         fs::write(&source, &bytes).unwrap();
 
-        let external_index = external_set_dir.join("external.par2");
+        let external_index = source_dir.join("external.par2");
         let created_by_cli = Command::new("par2")
             .current_dir(&source_dir)
-            .args(["create", "-r10", "-a"])
-            .arg(&external_index)
+            .args(["create", "-r10", "external.par2"])
             .arg("sample.bin")
             .output()
             .expect("Linux CI installs par2cmdline for interoperability tests");
         assert!(
             created_by_cli.status.success(),
-            "par2cmdline create failed: {}",
-            String::from_utf8_lossy(&created_by_cli.stderr)
+            "par2cmdline create failed (par2 create -r10 external.par2 sample.bin): stdout={}, stderr={}",
+            String::from_utf8_lossy(&created_by_cli.stdout),
+            String::from_utf8_lossy(&created_by_cli.stderr),
         );
         assert!(
             verify_set(&external_index, &source_dir, &Job::new()).unwrap()["valid"]
@@ -597,17 +593,18 @@ mod tests {
         assert_eq!(fs::read(restored.join("sample.bin")).unwrap(), bytes);
         fs::write(&source, &bytes).unwrap();
 
-        let report = create_for_file(&source, &rust_set_dir, "10", &Job::new()).unwrap();
+        let report = create_for_file(&source, &source_dir, "10", &Job::new()).unwrap();
         let rust_index = PathBuf::from(report["index"].as_str().unwrap());
         let verified_by_cli = Command::new("par2")
             .current_dir(&source_dir)
             .arg("verify")
-            .arg(&rust_index)
+            .arg(rust_index.file_name().unwrap())
             .output()
             .expect("par2cmdline must remain available in Linux CI");
         assert!(
             verified_by_cli.status.success(),
-            "par2cmdline verify rejected Rust-generated set: {}",
+            "par2cmdline verify rejected Rust-generated set: stdout={}, stderr={}",
+            String::from_utf8_lossy(&verified_by_cli.stdout),
             String::from_utf8_lossy(&verified_by_cli.stderr)
         );
     }
