@@ -53,9 +53,9 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "age-decrypt", label: "Decrypt age file", hint: "Enter the path to a private age identity file and choose a new output. Authentication is checked before output is published." },
     Operation { id: "signature-keygen", label: "Generate signing key", hint: "Create a new Ed25519 private key protected with age scrypt and a passphrase in a no-overwrite owner-only file. Enter the passphrase in the secure parameter field." },
     Operation { id: "signature-protect-key", label: "Protect legacy signing key", hint: "Migrate a schema-v1 plaintext Ed25519 private key to age scrypt protection. Input the legacy key, choose a new output, and enter a passphrase. The original remains unchanged." },
-    Operation { id: "signature-export-public", label: "Export signing public key", hint: "Input an Ed25519 private key and choose a new .pub.json output. Enter its passphrase if the key is protected. Compare the fingerprint through a trusted channel." },
-    Operation { id: "signature-create", label: "Sign file", hint: "Create a detached Ed25519 signature for a regular file up to 4 GiB. Select the private-key file using the additional key-path field and enter its passphrase in the secure field." },
-    Operation { id: "signature-verify", label: "Verify file signature", hint: r#"Input the original file. Parameter JSON: {"signature_path":"file.sig.json","trusted_public_key_path":"trusted.pub.json"}. The trusted public key is optional; without it, verification does not establish signer identity."# },
+    Operation { id: "signature-export-public", label: "Export signing public key", hint: "Input an Ed25519 private key and choose a new OpenSSH .pub output. Enter its passphrase if the key is protected. Compare the SHA-256 fingerprint through a trusted channel." },
+    Operation { id: "signature-create", label: "Sign file", hint: "Create an interoperable OpenSSH SSHSIG detached signature in the file-studio namespace for a regular file up to 4 GiB. Select the private-key file using the additional key-path field and enter its passphrase in the secure field." },
+    Operation { id: "signature-verify", label: "Verify file signature", hint: r#"Input the original file. Parameter JSON: {"signature_path":"file.sig","trusted_public_key_path":"trusted.pub"}. Also accepts legacy File Studio JSON v1 signatures. The trusted public key is optional; without it, verification does not establish signer identity."# },
     Operation { id: "par2-create", label: "Create PAR2 recovery set", hint: "Input one regular file, choose an existing output directory, and optionally set recovery redundancy from 1–50% (default 10%). The Rust PAR2 engine creates interoperable recovery volumes; checksums provide corruption detection, not signer authenticity." },
     Operation { id: "par2-verify", label: "Verify PAR2 recovery set", hint: "Input a .par2 index and enter the directory containing the original files in the output path. Verification is read-only. The underlying recovery engine is not interruptible during verification; cancellation is checked before and after." },
     Operation { id: "par2-recover", label: "Recover files with PAR2", hint: "Input a .par2 index, enter the source directory as the parameter, and choose a new destination directory. Originals are read-only and never overwritten. The engine is not interruptible during repair; cancellation is checked before repair and during safe output publication." },
@@ -1260,9 +1260,9 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
             preview: serde_json::to_string_pretty(&report)?,
             written: Some(r.output),
             warnings: vec![if legacy {
-                "This signature used a legacy plaintext key. Migrate it with Protect legacy signing key. The detached signature envelope is unchanged; its embedded public key must be trusted through an independent fingerprint check.".into()
+                "This SSHSIG signature used a legacy plaintext key. Migrate it with Protect legacy signing key. The embedded public key must be trusted through an independent fingerprint check.".into()
             } else {
-                "The private key was unlocked with age scrypt protection. The detached signature envelope is unchanged; its embedded public key must be trusted through an independent fingerprint check.".into()
+                "The private key was unlocked with age scrypt protection. The OpenSSH SSHSIG public key must be trusted through an independent fingerprint check.".into()
             }],
             ..Outcome::default()
         });

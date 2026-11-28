@@ -361,14 +361,14 @@
     },
     {
       "operation": "signature-create",
-      "description": "Create a detached Ed25519 signature over a domain-separated file length and SHA-256 digest; stream files up to 4 GiB and refuse overwrite",
+      "description": "Create interoperable OpenSSH SSHSIG v1 Ed25519 signatures in the file-studio namespace using streamed SHA-512; accept legacy File Studio JSON v1 for verification; refuse overwrite",
       "status": "implemented-unverified",
       "targets": [],
       "fixture_status": "Age-scrypt protected key workflows and compatibility tests implemented; targeted tests and hosted CI pending."
     },
     {
       "operation": "signature-verify",
-      "description": "Verify a detached signature and optionally compare against a separately trusted public key; key possession does not establish real-world identity",
+      "description": "Verify OpenSSH SSHSIG v1 and legacy File Studio JSON v1 detached signatures; optionally compare standard OpenSSH or legacy JSON public keys; key possession does not establish real-world identity",
       "status": "implemented-unverified",
       "targets": [],
       "fixture_status": "Age-scrypt protected key workflows and compatibility tests implemented; targeted tests and hosted CI pending."

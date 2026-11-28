@@ -10,6 +10,7 @@ publish = false
 [dependencies]
 age = { version = "=0.11.5", default-features = false }
 ed25519-dalek = { version = "=2.1.1", features = ["rand_core"] }
+ssh-key = { version = "=0.6.7", default-features = false, features = ["ed25519", "std"] }
 rand_core = { version = "=0.6.4", features = ["getrandom"] }
 hex = "=0.4.3"
 zeroize = "=1.9.2"
