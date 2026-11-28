@@ -40,6 +40,8 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
     let mut xmp_fields = Vec::new();
     let mut iptc_fields = Vec::new();
     let mut metadata_warnings = Vec::new();
+    let mut xmp_limit_reached = false;
+    let mut iptc_limit_reached = false;
     if output.is_none() {
         for segment in &segments {
             job.check()?;
@@ -53,12 +55,28 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
             };
             match parsed {
                 Ok(mut fields) => match segment.kind {
-                    Kind::Xmp => append_bounded(&mut xmp_fields, &mut fields),
-                    Kind::Photoshop => append_bounded(&mut iptc_fields, &mut fields),
+                    Kind::Xmp => {
+                        let parser_limit = fields.len() >= MAX_FIELDS;
+                        let output_limit = append_bounded(&mut xmp_fields, &mut fields);
+                        xmp_limit_reached |= parser_limit || output_limit;
+                    }
+                    Kind::Photoshop => {
+                        let parser_limit = fields.len() >= MAX_FIELDS;
+                        let output_limit = append_bounded(&mut iptc_fields, &mut fields);
+                        iptc_limit_reached |= parser_limit || output_limit;
+                    }
                     _ => unreachable!(),
                 },
                 Err(error) => metadata_warnings.push(error.message),
             }
+        }
+        if xmp_limit_reached {
+            metadata_warnings
+                .push("XMP property result limit reached; later values may be omitted".into());
+        }
+        if iptc_limit_reached {
+            metadata_warnings
+                .push("IPTC-IIM result limit reached; later values may be omitted".into());
         }
     }
     if let Some(output) = output {
@@ -92,6 +110,7 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
             "xmp_fields": xmp_fields,
             "iptc_fields": iptc_fields,
             "metadata_warnings": metadata_warnings,
+            "field_limit_reached": {"xmp": xmp_limit_reached, "iptc": iptc_limit_reached},
             "removable": removed,
             "limits": {"input_bytes": MAX_BYTES, "fields_per_kind": MAX_FIELDS, "field_bytes": MAX_FIELD_BYTES}
         }))
@@ -291,7 +310,10 @@ fn parse_photoshop_iptc(payload: &[u8], job: &Job) -> Result<Vec<Value>> {
         job.check()?;
         resources += 1;
         if resources > 4096 {
-            return Err(Error::new(ErrorKind::Limit, "Photoshop resource count exceeded"));
+            return Err(Error::new(
+                ErrorKind::Limit,
+                "Photoshop resource count exceeded",
+            ));
         }
         if cursor.len() < 4 || &cursor[..4] != b"8BIM" {
             return Err(Error::input("Malformed Photoshop image resource header"));
@@ -301,7 +323,8 @@ fn parse_photoshop_iptc(payload: &[u8], job: &Job) -> Result<Vec<Value>> {
         cursor = &cursor[2..];
         let name_len = *cursor
             .first()
-            .ok_or_else(|| Error::input("Truncated Photoshop resource name"))? as usize;
+            .ok_or_else(|| Error::input("Truncated Photoshop resource name"))?
+            as usize;
         cursor = cursor
             .get(1..)
             .ok_or_else(|| Error::input("Truncated Photoshop resource name"))?;
@@ -408,10 +431,12 @@ fn iptc_dataset_name(record: u8, dataset: u8) -> &'static str {
     }
 }
 
-fn append_bounded(destination: &mut Vec<Value>, source: &mut Vec<Value>) {
+fn append_bounded(destination: &mut Vec<Value>, source: &mut Vec<Value>) -> bool {
     let remaining = MAX_FIELDS.saturating_sub(destination.len());
     let take = remaining.min(source.len());
+    let truncated = source.len() > take;
     destination.extend(source.drain(..take));
+    truncated
 }
 
 fn bounded_value(value: &str) -> String {
@@ -558,12 +583,16 @@ mod tests {
         let output = dir.path().join("sanitized.jpg");
         fs::write(&input, &jpeg).unwrap();
         let report = process(&input, None, &Job::new()).unwrap();
-        assert!(report["xmp_fields"].as_array().unwrap().iter().any(|field| {
-            field["value"] == "Private Person"
-        }));
-        assert!(report["iptc_fields"].as_array().unwrap().iter().any(|field| {
-            field["value"] == "Private note"
-        }));
+        assert!(report["xmp_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| { field["value"] == "Private Person" }));
+        assert!(report["iptc_fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|field| { field["value"] == "Private note" }));
         let sanitation = process(&input, Some(&output), &Job::new()).unwrap();
         assert_eq!(sanitation["removed"]["xmp_app1"], 1);
         assert_eq!(sanitation["removed"]["photoshop_iptc_app13"], 1);
