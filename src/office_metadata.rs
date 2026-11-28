@@ -124,11 +124,15 @@ pub fn inspect(input: &Path, job: &Job) -> Result<Value> {
 pub fn sanitize(input: &Path, output: &Path, job: &Job) -> Result<Value> {
     let input_extension = extension(input)?;
     if extension(output)? != input_extension {
-        return Err(Error::input("Choose an output with the same Office extension"));
+        return Err(Error::input(
+            "Choose an output with the same Office extension",
+        ));
     }
     let before = fs::symlink_metadata(input)?;
     if !before.is_file() || before.file_type().is_symlink() {
-        return Err(Error::input("Expected a regular non-symlink Office package"));
+        return Err(Error::input(
+            "Expected a regular non-symlink Office package",
+        ));
     }
 
     let bytes = read_bounded(input, MAX_ARCHIVE_BYTES)?;
@@ -137,14 +141,20 @@ pub fn sanitize(input: &Path, output: &Path, job: &Job) -> Result<Value> {
     let entries = preflight(&mut archive, job)?;
     let package = identify_package(&mut archive, &entries, input, job)?;
     let report = inspect_archive(&mut archive, &entries, package, job)?;
-    if report["unsupported_metadata_parts"].as_array().is_some_and(|parts| !parts.is_empty()) {
+    if report["unsupported_metadata_parts"]
+        .as_array()
+        .is_some_and(|parts| !parts.is_empty())
+    {
         return Err(Error::input(
             "Package contains unsupported metadata structures; no sanitized output was created",
         ));
     }
     let properties_reported_before = report["property_count"].as_u64().unwrap_or(0);
     let field_limit_reached_before = report["field_limit_reached"] == true;
-    let removable: Vec<_> = entries.iter().filter(|entry| entry.part.is_some()).collect();
+    let removable: Vec<_> = entries
+        .iter()
+        .filter(|entry| entry.part.is_some())
+        .collect();
     if removable.is_empty() {
         return Err(Error::input(
             "No supported Office property parts were found; no output was created",
@@ -170,7 +180,10 @@ pub fn sanitize(input: &Path, output: &Path, job: &Job) -> Result<Value> {
             .by_index(info.index)
             .map_err(|error| Error::input(format!("Cannot read ZIP entry: {error}")))?;
         let method = member.compression();
-        if !matches!(method, CompressionMethod::Stored | CompressionMethod::Deflated) {
+        if !matches!(
+            method,
+            CompressionMethod::Stored | CompressionMethod::Deflated
+        ) {
             return Err(Error::input(format!(
                 "Unsupported compression in Office package member {}",
                 info.name
@@ -196,13 +209,7 @@ pub fn sanitize(input: &Path, output: &Path, job: &Job) -> Result<Value> {
             writer.write_all(xml)?;
             total_written = total_written.saturating_add(xml.len() as u64);
         } else {
-            total_written = copy_bounded(
-                &mut member,
-                &mut writer,
-                info.size,
-                total_written,
-                job,
-            )?;
+            total_written = copy_bounded(&mut member, &mut writer, info.size, total_written, job)?;
         }
         if total_written > MAX_TOTAL_BYTES {
             return Err(Error::new(
@@ -255,18 +262,18 @@ fn extension(path: &Path) -> Result<&'static str> {
         Some(value) if value.eq_ignore_ascii_case("docx") => Ok("docx"),
         Some(value) if value.eq_ignore_ascii_case("xlsx") => Ok("xlsx"),
         Some(value) if value.eq_ignore_ascii_case("pptx") => Ok("pptx"),
-        _ => Err(Error::input("Supported formats are .docx, .xlsx, and .pptx")),
+        _ => Err(Error::input(
+            "Supported formats are .docx, .xlsx, and .pptx",
+        )),
     }
 }
 
-fn open(
-    input: &Path,
-    byte_limit: u64,
-    job: &Job,
-) -> Result<ZipArchive<std::io::Cursor<Vec<u8>>>> {
+fn open(input: &Path, byte_limit: u64, job: &Job) -> Result<ZipArchive<std::io::Cursor<Vec<u8>>>> {
     let metadata = fs::symlink_metadata(input)?;
     if !metadata.is_file() || metadata.file_type().is_symlink() {
-        return Err(Error::input("Expected a regular non-symlink Office package"));
+        return Err(Error::input(
+            "Expected a regular non-symlink Office package",
+        ));
     }
     job.check()?;
     let bytes = read_bounded(input, byte_limit)?;
@@ -287,7 +294,16 @@ fn preflight<R: Read + std::io::Seek>(
     job: &Job,
 ) -> Result<Vec<EntryInfo>> {
     if archive.len() > MAX_ENTRIES {
-        return Err(Error::new(ErrorKind::Limit, "Office ZIP entry limit exceeded"));
+        return Err(Error::new(
+            ErrorKind::Limit,
+            "Office ZIP entry limit exceeded",
+        ));
+    }
+    if archive
+        .has_overlapping_entries()
+        .map_err(|error| Error::input(format!("Cannot validate ZIP entry boundaries: {error}")))?
+    {
+        return Err(Error::input("Office ZIP has overlapping member entries"));
     }
     let mut entries = Vec::with_capacity(archive.len());
     let mut names = HashSet::new();
@@ -369,12 +385,20 @@ fn validate_archive_name(name: &str, is_dir: bool) -> Result<()> {
         || name.contains('\0')
         || name.starts_with('/')
     {
-        return Err(Error::input("Office ZIP contains an unsafe or oversized path"));
+        return Err(Error::input(
+            "Office ZIP contains an unsafe or oversized path",
+        ));
     }
     if is_dir != name.ends_with('/') {
-        return Err(Error::input("Office ZIP entry path conflicts with its file type"));
+        return Err(Error::input(
+            "Office ZIP entry path conflicts with its file type",
+        ));
     }
-    let path = if is_dir { &name[..name.len() - 1] } else { name };
+    let path = if is_dir {
+        &name[..name.len() - 1]
+    } else {
+        name
+    };
     let components: Vec<_> = path.split('/').collect();
     if components.len() > MAX_PATH_DEPTH
         || components
@@ -397,22 +421,27 @@ fn identify_package<R: Read + std::io::Seek>(
         "docx" => PackageInfo {
             format: "docx-transitional-ooxml",
             main_part: "word/document.xml",
-            main_content_type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+            main_content_type:
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
         },
         "xlsx" => PackageInfo {
             format: "xlsx-transitional-ooxml",
             main_part: "xl/workbook.xml",
-            main_content_type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
+            main_content_type:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml",
         },
         "pptx" => PackageInfo {
             format: "pptx-transitional-ooxml",
             main_part: "ppt/presentation.xml",
-            main_content_type: "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
+            main_content_type:
+                "application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml",
         },
         _ => unreachable!(),
     };
     if !entries.iter().any(|entry| entry.name == package.main_part) {
-        return Err(Error::input("Office package is missing its expected main document part"));
+        return Err(Error::input(
+            "Office package is missing its expected main document part",
+        ));
     }
     let content_types = entries
         .iter()
@@ -425,11 +454,14 @@ fn identify_package<R: Read + std::io::Seek>(
         return Err(Error::input("Unsupported Office content-types namespace"));
     }
     let expected_part_name = format!("/{}", package.main_part);
-    let has_main_type = root.children().filter(|node| node.is_element()).any(|node| {
-        node.tag_name().name() == "Override"
-            && node.attribute("PartName") == Some(expected_part_name.as_str())
-            && node.attribute("ContentType") == Some(package.main_content_type)
-    });
+    let has_main_type = root
+        .children()
+        .filter(|node| node.is_element())
+        .any(|node| {
+            node.tag_name().name() == "Override"
+                && node.attribute("PartName") == Some(expected_part_name.as_str())
+                && node.attribute("ContentType") == Some(package.main_content_type)
+        });
     if !has_main_type {
         return Err(Error::input(
             "Office extension does not match a supported transitional OOXML package type",
@@ -521,11 +553,7 @@ fn inspect_archive<R: Read + std::io::Seek>(
     }))
 }
 
-fn parse_office_property_xml(
-    part: Part,
-    bytes: &[u8],
-    job: &Job,
-) -> Result<(Vec<Value>, bool)> {
+fn parse_office_property_xml(part: Part, bytes: &[u8], job: &Job) -> Result<(Vec<Value>, bool)> {
     let document = parse_xml(bytes, part.path())?;
     let root = document.root_element();
     let (expected_name, expected_ns) = part.expected_root();
@@ -586,7 +614,10 @@ fn property_path(node: Node<'_, '_>) -> String {
 
 fn parse_xml<'a>(bytes: &'a [u8], label: &str) -> Result<Document<'a>> {
     if bytes.len() as u64 > MAX_XML_BYTES {
-        return Err(Error::new(ErrorKind::Limit, format!("{label} exceeds XML limit")));
+        return Err(Error::new(
+            ErrorKind::Limit,
+            format!("{label} exceeds XML limit"),
+        ));
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| Error::input(format!("{label} is not UTF-8 XML")))?;
@@ -600,7 +631,10 @@ fn read_entry<R: Read + std::io::Seek>(
     job: &Job,
 ) -> Result<Vec<u8>> {
     if entry.size > limit {
-        return Err(Error::new(ErrorKind::Limit, "Office XML part exceeds its limit"));
+        return Err(Error::new(
+            ErrorKind::Limit,
+            "Office XML part exceeds its limit",
+        ));
     }
     let mut member = archive
         .by_index(entry.index)
@@ -617,12 +651,18 @@ fn read_entry<R: Read + std::io::Seek>(
             break;
         }
         if bytes.len() as u64 + count as u64 > limit {
-            return Err(Error::new(ErrorKind::Limit, "Office XML part exceeds its limit"));
+            return Err(Error::new(
+                ErrorKind::Limit,
+                "Office XML part exceeds its limit",
+            ));
         }
         bytes.extend_from_slice(&buffer[..count]);
     }
     if bytes.len() as u64 != entry.size {
-        return Err(Error::input(format!("{} size does not match ZIP declaration", entry.name)));
+        return Err(Error::input(format!(
+            "{} size does not match ZIP declaration",
+            entry.name
+        )));
     }
     Ok(bytes)
 }
@@ -635,7 +675,10 @@ fn copy_bounded<R: Read, W: Write>(
     job: &Job,
 ) -> Result<u64> {
     if expected > MAX_ENTRY_BYTES || expected > MAX_TOTAL_BYTES - previous_total {
-        return Err(Error::new(ErrorKind::Limit, "Office package expansion limit exceeded"));
+        return Err(Error::new(
+            ErrorKind::Limit,
+            "Office package expansion limit exceeded",
+        ));
     }
     let mut copied = 0u64;
     let mut buffer = [0u8; 32 * 1024];
@@ -649,12 +692,16 @@ fn copy_bounded<R: Read, W: Write>(
         }
         copied = copied.saturating_add(count as u64);
         if copied > expected || copied > MAX_ENTRY_BYTES {
-            return Err(Error::input("ZIP member expanded beyond its declared limit"));
+            return Err(Error::input(
+                "ZIP member expanded beyond its declared limit",
+            ));
         }
         writer.write_all(&buffer[..count])?;
     }
     if copied != expected {
-        return Err(Error::input("ZIP member size does not match its declaration"));
+        return Err(Error::input(
+            "ZIP member size does not match its declaration",
+        ));
     }
     Ok(previous_total.saturating_add(copied))
 }
