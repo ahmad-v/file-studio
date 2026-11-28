@@ -299,6 +299,9 @@ fn preflight<R: Read + std::io::Seek>(
             "Office ZIP entry limit exceeded",
         ));
     }
+    archive
+        .validate_header_consistency()
+        .map_err(|error| Error::input(format!("Inconsistent Office ZIP headers: {error}")))?;
     if archive
         .has_overlapping_entries()
         .map_err(|error| Error::input(format!("Cannot validate ZIP entry boundaries: {error}")))?
