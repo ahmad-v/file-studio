@@ -474,6 +474,9 @@ mod tests {
         io::{Seek, SeekFrom},
     };
 
+    #[cfg(target_os = "linux")]
+    use std::process::Command;
+
     #[test]
     fn recovery_percentage_is_bounded() {
         assert_eq!(parse_recovery_percent("").unwrap(), 10);
@@ -544,5 +547,68 @@ mod tests {
         assert_eq!(fs::read(destination.join("sample.bin")).unwrap(), original);
         assert_ne!(fs::read(&source).unwrap(), original);
         assert!(recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).is_err());
+    }
+
+    /// Exercise both interoperability directions against the independent
+    /// `par2cmdline` implementation. The CLI is installed only in Linux CI;
+    /// application distributions use the Rust `parmesan-par2` engine.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn interoperates_with_par2cmdline_in_both_directions() {
+        let root = tempfile::tempdir().unwrap();
+        let source_dir = root.path().join("source");
+        let external_set_dir = root.path().join("external-set");
+        let rust_set_dir = root.path().join("rust-set");
+        fs::create_dir(&source_dir).unwrap();
+        fs::create_dir(&external_set_dir).unwrap();
+        fs::create_dir(&rust_set_dir).unwrap();
+        let source = source_dir.join("sample.bin");
+        let bytes = (0usize..512 * 1024)
+            .map(|index| (index.wrapping_mul(19) % 251) as u8)
+            .collect::<Vec<_>>();
+        fs::write(&source, &bytes).unwrap();
+
+        let external_index = external_set_dir.join("external.par2");
+        let created_by_cli = Command::new("par2")
+            .current_dir(&source_dir)
+            .args(["create", "-r10"])
+            .arg(&external_index)
+            .arg("sample.bin")
+            .output()
+            .expect("Linux CI installs par2cmdline for interoperability tests");
+        assert!(
+            created_by_cli.status.success(),
+            "par2cmdline create failed: {}",
+            String::from_utf8_lossy(&created_by_cli.stderr)
+        );
+        assert!(
+            verify_set(&external_index, &source_dir, &Job::new()).unwrap()["valid"]
+                .as_bool()
+                .unwrap(),
+            "Rust verifier must accept a par2cmdline set"
+        );
+
+        let mut damaged = OpenOptions::new().write(true).open(&source).unwrap();
+        damaged.seek(SeekFrom::Start(4096)).unwrap();
+        damaged.write_all(b"external-damage").unwrap();
+        drop(damaged);
+        let restored = root.path().join("restored");
+        recover_to_new_directory(&external_index, &source_dir, &restored, &Job::new()).unwrap();
+        assert_eq!(fs::read(restored.join("sample.bin")).unwrap(), bytes);
+        fs::write(&source, &bytes).unwrap();
+
+        let report = create_for_file(&source, &rust_set_dir, "10", &Job::new()).unwrap();
+        let rust_index = PathBuf::from(report["index"].as_str().unwrap());
+        let verified_by_cli = Command::new("par2")
+            .current_dir(&source_dir)
+            .arg("verify")
+            .arg(&rust_index)
+            .output()
+            .expect("par2cmdline must remain available in Linux CI");
+        assert!(
+            verified_by_cli.status.success(),
+            "par2cmdline verify rejected Rust-generated set: {}",
+            String::from_utf8_lossy(&verified_by_cli.stderr)
+        );
     }
 }
