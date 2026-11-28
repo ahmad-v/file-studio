@@ -385,7 +385,7 @@ fn verify_legacy_json(
     trusted_public_key_path: Option<&str>,
     job: &Job,
 ) -> Result<Value> {
-    let envelope: SignatureFile = serde_json::from_slice(&signature_bytes)
+    let envelope: SignatureFile = serde_json::from_slice(signature_bytes)
         .map_err(|_| Error::input("Detached signature is not a valid File Studio signature"))?;
     if envelope.schema_version != 1
         || envelope.algorithm != "Ed25519"
