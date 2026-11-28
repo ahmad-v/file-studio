@@ -14,6 +14,7 @@ use parmesan::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -250,9 +251,21 @@ pub fn recover_to_new_directory(
     })();
     if let Err(error) = publish_result {
         for path in published {
-            let _ = fs::remove_file(path);
+            if path
+                .parent()
+                .is_some_and(|parent| is_real_directory_beneath(destination, parent))
+            {
+                let _ = fs::remove_file(path);
+            }
         }
-        let _ = fs::remove_dir(destination);
+        remove_empty_recovery_directories(
+            destination,
+            &plan
+                .repaired_files
+                .iter()
+                .map(|file| file.name.clone())
+                .collect::<Vec<_>>(),
+        );
         return Err(error);
     }
 
@@ -268,6 +281,66 @@ pub fn recover_to_new_directory(
         "destination": destination,
         "warning": "PAR2 verifies repaired blocks against the recovery-set checksums. The recovery set does not authenticate who created it.",
     }))
+}
+
+/// Roll back only empty, real directories under a destination created by this
+/// recovery operation. `remove_dir` fails on non-empty directories. Every
+/// ancestor is checked with `symlink_metadata` first so a static symlink in
+/// the destination tree is not traversed; concurrent replacement races can
+/// still prevent cleanup, in which case the directory is left in place.
+fn remove_empty_recovery_directories(destination: &Path, names: &[String]) {
+    let mut directories = BTreeSet::new();
+    for name in names {
+        let Ok(path) = safe_recovery_path(destination, name) else {
+            continue;
+        };
+        let Some(mut directory) = path.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        loop {
+            directories.insert(directory.clone());
+            if directory == destination {
+                break;
+            }
+            let Some(parent) = directory.parent() else {
+                break;
+            };
+            directory = parent.to_path_buf();
+        }
+    }
+    let mut directories = directories.into_iter().collect::<Vec<_>>();
+    directories.sort_by_key(|path| std::cmp::Reverse(path.components().count()));
+    for directory in directories {
+        if is_real_directory_beneath(destination, &directory) {
+            let _ = fs::remove_dir(directory);
+        }
+    }
+}
+
+fn is_real_directory_beneath(root: &Path, path: &Path) -> bool {
+    let Ok(root_metadata) = fs::symlink_metadata(root) else {
+        return false;
+    };
+    if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+        return false;
+    }
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        if !matches!(component, std::path::Component::Normal(_)) {
+            return false;
+        }
+        current.push(component.as_os_str());
+        let Ok(metadata) = fs::symlink_metadata(&current) else {
+            return false;
+        };
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            return false;
+        }
+    }
+    true
 }
 
 fn parse_recovery_percent(parameter: &str) -> Result<u8> {
@@ -508,6 +581,53 @@ mod tests {
         let result = copy_new_file(&source, &target, &Job::new());
         assert!(result.is_err());
         assert_eq!(fs::read(target).unwrap(), b"keep existing");
+    }
+
+    #[test]
+    fn rollback_removes_empty_nested_dirs_but_preserves_unrelated_files() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("restore");
+        let nested = destination.join("nested/deeper");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("recovered.bin"), b"partial output").unwrap();
+        fs::write(destination.join("unrelated.txt"), b"preserve").unwrap();
+
+        fs::remove_file(nested.join("recovered.bin")).unwrap();
+        remove_empty_recovery_directories(&destination, &["nested/deeper/recovered.bin".into()]);
+
+        assert!(!destination.join("nested").exists());
+        assert_eq!(
+            fs::read(destination.join("unrelated.txt")).unwrap(),
+            b"preserve"
+        );
+
+        let empty_destination = root.path().join("complete-rollback");
+        fs::create_dir_all(empty_destination.join("nested/deeper")).unwrap();
+        remove_empty_recovery_directories(
+            &empty_destination,
+            &["nested/deeper/recovered.bin".into()],
+        );
+        assert!(!empty_destination.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rollback_does_not_follow_symlinked_directories() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("restore");
+        let external = root.path().join("external");
+        fs::create_dir_all(&destination).unwrap();
+        fs::create_dir_all(&external).unwrap();
+        fs::write(external.join("keep.txt"), b"preserve").unwrap();
+        std::os::unix::fs::symlink(&external, destination.join("nested")).unwrap();
+
+        remove_empty_recovery_directories(&destination, &["nested/recovered.bin".into()]);
+
+        assert_eq!(fs::read(external.join("keep.txt")).unwrap(), b"preserve");
+        assert!(fs::symlink_metadata(destination.join("nested"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
     }
 
     #[test]
