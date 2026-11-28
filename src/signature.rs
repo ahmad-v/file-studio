@@ -343,13 +343,11 @@ fn verify_sshsig(
             "Unsupported OpenSSH signature version, namespace, algorithm, or reserved data",
         ));
     }
-    let public_bytes: [u8; 32] = signature
+    let public_bytes: [u8; 32] = *signature
         .public_key()
         .ed25519()
         .ok_or_else(|| Error::input("OpenSSH signature does not contain an Ed25519 key"))?
-        .as_ref()
-        .try_into()
-        .map_err(|_| Error::input("OpenSSH signature contains an invalid Ed25519 key"))?;
+        .as_ref();
     let public = VerifyingKey::from_bytes(&public_bytes)
         .map_err(|_| Error::input("OpenSSH signature contains an invalid Ed25519 key"))?;
     if let Some(path) = trusted_public_key_path {
@@ -444,13 +442,11 @@ fn trusted_public_key(path: &Path) -> Result<[u8; 32]> {
         if openssh.trim_start().starts_with("ssh-ed25519 ") {
             let key = ssh_key::PublicKey::from_openssh(openssh)
                 .map_err(|_| Error::input("Trusted OpenSSH public key is invalid"))?;
-            return key
+            return Ok(*key
                 .key_data()
                 .ed25519()
                 .ok_or_else(|| Error::input("Trusted OpenSSH key is not Ed25519"))?
-                .as_ref()
-                .try_into()
-                .map_err(|_| Error::input("Trusted OpenSSH public key has an invalid length"));
+                .as_ref());
         }
     }
     let trusted: PublicKeyFile = serde_json::from_slice(&encoded)
@@ -881,7 +877,7 @@ mod tests {
             format!("file-studio-test namespaces=\"{SSHSIG_NAMESPACE}\" {public_line}"),
         )
         .unwrap();
-        let mut verify = Command::new("ssh-keygen")
+        let mut openssh_verify = Command::new("ssh-keygen")
             .args([
                 "-Y",
                 "verify",
@@ -899,13 +895,13 @@ mod tests {
             .stderr(Stdio::piped())
             .spawn()
             .expect("hosted Linux check must provide OpenSSH ssh-keygen");
-        verify
+        openssh_verify
             .stdin
             .take()
             .unwrap()
             .write_all(&fs::read(&file).unwrap())
             .unwrap();
-        let result = verify.wait_with_output().unwrap();
+        let result = openssh_verify.wait_with_output().unwrap();
         assert!(
             result.status.success(),
             "OpenSSH rejected File Studio SSHSIG: {}",
