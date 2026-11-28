@@ -350,12 +350,13 @@ fn preflight<R: Read + std::io::Seek>(
             total += member.size();
         }
         let normalized_name = name.trim_end_matches('/');
+        let part = Part::from_path(normalized_name);
         entries.push(EntryInfo {
             index,
             name,
             is_dir,
             size: member.size(),
-            part: Part::from_path(normalized_name),
+            part,
             comment_present: !member.comment().is_empty(),
         });
     }
