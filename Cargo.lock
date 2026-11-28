@@ -1182,6 +1182,7 @@ dependencies = [
  "localwright-core",
  "localwright-ui",
  "rfd",
+ "roxmltree",
  "rusqlite",
  "same-file",
  "serde",

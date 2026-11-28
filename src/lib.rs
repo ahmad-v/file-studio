@@ -33,7 +33,7 @@ pub const OPERATIONS: &[Operation] = &[
         label: "Remove PNG text and EXIF",
         hint: "Remove PNG text and EXIF chunks from a copy. Choose a new .png output.",
     },
-    Operation { id: "jpeg-metadata", label: "Inspect JPEG metadata segments", hint: "Identify JPEG EXIF, XMP and Photoshop/IPTC metadata segments without decoding image pixels. Optional JSON output." },
+    Operation { id: "jpeg-metadata", label: "Inspect JPEG metadata segments", hint: "Inspect recognized JPEG EXIF, bounded XMP XML properties and IPTC-IIM values inside Photoshop APP13 resources without decoding pixels. Optional JSON output." },
     Operation { id: "jpeg-strip-metadata", label: "Remove supported JPEG metadata", hint: "Copy a JPEG without recognized EXIF, XMP and Photoshop/IPTC APP segments. Choose a new .jpg or .jpeg output; other segments and scan data are preserved." },
     Operation { id: "exif-metadata", label: "Inspect EXIF fields", hint: "Read bounded EXIF fields from supported JPEG, TIFF, HEIF/HEIC/AVIF, PNG or WebP files. GPS and device fields can be sensitive. Optional JSON output." },
     Operation {
@@ -1513,7 +1513,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
             "Reports PNG chunk types and counts without decoding image pixels or metadata values."
                 .into()
         } else if r.operation == "jpeg-metadata" {
-            "Reports recognized metadata-bearing JPEG APP segment counts; tag values are not decoded."
+            "Reports recognized JPEG APP segment counts and bounded XMP/IPTC-IIM values where the packet structures are valid. Other metadata, later segments, unknown encodings and proprietary variants may not be decoded."
                 .into()
         } else if r.operation == "exif-metadata" {
             "EXIF values may disclose GPS coordinates, device identifiers, timestamps or other sensitive information. The report is bounded and should be reviewed before sharing."
