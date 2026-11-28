@@ -10,7 +10,7 @@ Alpha source is on GitHub. The initial Rust integration checks ran on Linux x86_
 | directory-usage | Logical directory size report | Linux fixture-tested |
 | png-metadata / png-strip-metadata | Inspect PNG chunks and remove text or EXIF metadata from a copy | Linux fixture and independent pixel-verified CLI |
 | exif-metadata | Inspect bounded EXIF tag values in JPEG, TIFF, HEIF/HEIC/AVIF, PNG, and WebP using kamadak-exif | Synthetic TIFF unit fixture added; hosted verification pending |
-| jpeg-metadata / jpeg-strip-metadata | Identify and selectively remove recognized EXIF, standard XMP, and Photoshop/IPTC JPEG APP segments from a new copy | Unit fixtures added; hosted verification pending; no pixel decoder verification yet |
+| jpeg-metadata / jpeg-strip-metadata | Inspect bounded XMP XML properties and IPTC-IIM values in JPEG APP segments; selectively omit recognized EXIF/XMP/Photoshop APP segments into a new copy | XMP/IPTC fixtures and post-cleanup inspection added; hosted verification pending; no pixel decoder verification yet |
 | hex-preview | Bounded offset window with hex and printable ASCII | Linux fixture and CLI-tested |
 | inspect | Combined signature subset, size, SHA-256/SHA-512/BLAKE3, available timestamps, bounded hex sample, and verified PNG chunk counts | Linux fixture-tested; hosted matrix pending on current branch |
 | verify | SHA-256, SHA-512 or BLAKE3 against a supplied checksum; JSON on match | Linux fixture-tested |

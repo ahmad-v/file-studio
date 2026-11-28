@@ -103,10 +103,10 @@
     },
     {
       "operation": "jpeg-metadata",
-      "description": "Bounded recognition/counting of standard EXIF APP1, Adobe XMP APP1 and Photoshop APP13 segments in JPEG headers",
+      "description": "Bounded JPEG header inspection: recognizes EXIF and standard XMP APP1/Photoshop APP13 segments, parses XMP XML properties and IPTC-IIM resource 0x0404 values where structures are valid",
       "status": "implemented-unverified",
       "targets": [],
-      "fixture_status": "Unit fixtures added; hosted Check pending"
+      "fixture_status": "XMP XML, IPTC-IIM, malformed resource, copy-on-write and retained ICC/scan fixtures added; hosted Check pending"
     },
     {
       "operation": "jpeg-strip-metadata",

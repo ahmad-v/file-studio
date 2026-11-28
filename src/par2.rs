@@ -571,7 +571,7 @@ mod tests {
         let external_index = external_set_dir.join("external.par2");
         let created_by_cli = Command::new("par2")
             .current_dir(&source_dir)
-            .args(["create", "-r10"])
+            .args(["create", "-r10", "-a"])
             .arg(&external_index)
             .arg("sample.bin")
             .output()
