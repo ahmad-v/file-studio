@@ -191,7 +191,7 @@ pub fn sanitize(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         }
         let mut options = SimpleFileOptions::default()
             .compression_method(method)
-            .last_modified_time(member.last_modified());
+            .last_modified_time(member.last_modified().unwrap_or_default());
         if let Some(mode) = member.unix_mode() {
             options = options.unix_permissions(mode & 0o777);
         }
@@ -319,7 +319,7 @@ fn preflight<R: Read + std::io::Seek>(
         let name = member
             .name()
             .map_err(|error| Error::input(format!("Invalid ZIP path: {error}")))?
-            .to_owned();
+            .into_owned();
         let is_dir = member.is_dir();
         validate_archive_name(&name, is_dir)?;
         if member.is_symlink()
