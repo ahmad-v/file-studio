@@ -116,6 +116,20 @@
       "fixture_status": "Unit fixtures added; hosted Check pending"
     },
     {
+      "operation": "office-metadata",
+      "description": "Bounded inspection of core, extended, and custom property XML in transitional DOCX/XLSX/PPTX package parts",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic fixtures cover DOCX, XLSX, PPTX, properties, malformed XML, unsafe paths, duplicate paths, and expansion limits; hosted verification pending"
+    },
+    {
+      "operation": "office-strip-metadata",
+      "description": "Copy-on-write clearing of recognized Office docProps XML parts, with bounded ZIP handling and output reinspection",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic fixtures verify recognized properties removed, source unchanged, retained document payload and no-overwrite; hosted verification pending"
+    },
+    {
       "operation": "hex-preview",
       "description": "Bounded file window with hex and printable ASCII",
       "status": "implemented-unverified",

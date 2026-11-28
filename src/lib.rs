@@ -6,6 +6,7 @@ mod encryption;
 mod exif_metadata;
 mod gzip_archive;
 mod jpeg_metadata;
+mod office_metadata;
 mod par2;
 mod png_metadata;
 mod signature;
@@ -37,6 +38,8 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation { id: "jpeg-metadata", label: "Inspect JPEG metadata segments", hint: "Inspect recognized JPEG EXIF, bounded XMP XML properties and IPTC-IIM values inside Photoshop APP13 resources without decoding pixels. Optional JSON output." },
     Operation { id: "jpeg-strip-metadata", label: "Remove supported JPEG metadata", hint: "Copy a JPEG without recognized EXIF, XMP and Photoshop/IPTC APP segments. Choose a new .jpg or .jpeg output; other segments and scan data are preserved." },
+    Operation { id: "office-metadata", label: "Inspect Office package properties", hint: "Inspect bounded core, extended, and custom property XML in transitional .docx, .xlsx, and .pptx packages. Other package metadata is reported as unsupported." },
+    Operation { id: "office-strip-metadata", label: "Remove Office package properties", hint: "Create a new .docx, .xlsx, or .pptx with recognized docProps properties emptied. ZIP payloads are bounded; custom XML, document comments, tracked revisions, and embedded metadata are outside this cleanup." },
     Operation { id: "exif-metadata", label: "Inspect EXIF fields", hint: "Read bounded EXIF fields from supported JPEG, TIFF, HEIF/HEIC/AVIF, PNG or WebP files. GPS and device fields can be sensitive. Optional JSON output." },
     Operation {
         id: "hex-preview",
@@ -1185,6 +1188,15 @@ fn safe_cell(s: &str) -> String {
 }
 pub fn handle(r: Request, j: Job) -> Result<Outcome> {
     j.check()?;
+    if r.operation == "office-strip-metadata" {
+        let report = office_metadata::sanitize(&r.input, &r.output, &j)?;
+        return Ok(Outcome {
+            preview: serde_json::to_string_pretty(&report)?,
+            written: Some(r.output),
+            warnings: vec!["Only standard core, extended, and custom Office property parts were cleared and re-inspected. Other package content, tracked changes, comments, custom XML, embedded objects, document text, external references, filesystem attributes, and unrecognized metadata may remain. The source package was preserved; this is selective cleanup, not a privacy or anonymity guarantee.".into()],
+            ..Outcome::default()
+        });
+    }
     if matches!(r.operation.as_str(), "gzip-create" | "gzip-extract") {
         let report = if r.operation == "gzip-create" {
             gzip_archive::create(&r.input, &r.output, &j)?
@@ -1375,6 +1387,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
             });
         }
         "jpeg-metadata" => jpeg_metadata::process(&r.input, None, &j)?,
+        "office-metadata" => office_metadata::inspect(&r.input, &j)?,
         "exif-metadata" => exif_metadata::inspect(&r.input, &j)?,
         "backup-verify" => backup::verify(&r.input, &j)?,
         "jpeg-strip-metadata" => {

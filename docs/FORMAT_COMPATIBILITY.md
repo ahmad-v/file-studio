@@ -10,6 +10,7 @@ No capability is marked device-verified or released. Previous hosted jobs passed
 | file-times | Read creation, modification and access timestamps | Linux fixture-tested |
 | png-metadata / png-strip-metadata | PNG chunk inspection and removal of text and EXIF from a copy | Linux fixture-tested |
 | jpeg-metadata / jpeg-strip-metadata | Count EXIF/XMP/Photoshop JPEG segments; parse bounded XMP XML and IPTC-IIM fields in standard packets; copy without recognized metadata APP segments | Unit fixtures added; hosted verification pending; proprietary forms and data after first scan not covered |
+| office-metadata / office-strip-metadata | Inspect and selectively empty standard `docProps` core/app/custom XML in transitional DOCX/XLSX/PPTX packages | Synthetic per-format fixtures added; hosted verification pending; unsupported OOXML variants and other package metadata remain out of scope |
 | hex-preview | Bounded offset window with hex and printable ASCII | Linux fixture and CLI-tested |
 | inspect | Signature subset and integrity hashes for regular files; timestamps and bounded hex sample; PNG chunk counts for valid PNGs up to 32 MiB | Linux fixture-tested; other format properties unavailable |
 | catalog-search | Search JSON inventory or versioned SQLite catalogue by path text | Linux unit fixture and CLI-tested |
