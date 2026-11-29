@@ -9,12 +9,12 @@ The target matrix retains all 15 combinations. The experimental driver checks na
 | Windows setup EXE x64/ARM64 | WiX Burn bundle over the same MSI payload; runner verification pending |
 | Linux DEB/RPM x64/ARM64 | Driver present; dependencies and distro QA pending |
 | Linux AppImage x64/ARM64 | Driver present; reviewed pinned tool/runtime and ABI testing required |
-| Linux Flatpak x64/ARM64 | Manifest template; vendor source and pinned runtime required |
+| Linux Flatpak x64/ARM64 | Hash-pinned local payload build and offline bundle lifecycle workflow implemented; hosted run pending |
 | macOS ARM64 DMG | APP/DMG driver; ad hoc signing, not notarized, unverified |
 
-A manually dispatched `windows-installer-lifecycle` workflow now builds two increasing package versions on native x64 and ARM64 Windows runners and exercises MSI plus WiX Burn setup installation, application launch, per-user Start Menu integration, upgrade, uninstall, and user-data preservation. It enforces a per-executable outbound firewall rule during smoke operations. This is unsigned development evidence only; the workflow has not yet executed on this change. Flatpak remains a manifest template without a verified portal-based lifecycle. No public release workflow is provided.
+A manually dispatched `windows-installer-lifecycle` workflow now builds two increasing package versions on native x64 and ARM64 Windows runners and exercises MSI plus WiX Burn setup installation, application launch, per-user Start Menu integration, upgrade, uninstall, and user-data preservation. It enforces a per-executable outbound firewall rule during smoke operations. This is unsigned development evidence only; the workflow has not yet executed on this change. Flatpak now builds a local bundle against Freedesktop 24.08 and tests local bundle installation, no-network app execution, versioned update and removal on native x64/ARM64 runners; lifecycle and portal interaction remain unverified until the workflow runs. No public release workflow is provided.
 
-Windows MSI and EXE use the same product identity and payload, with stable per-studio upgrade codes. The workflow checks native package and executable architecture and exercises a versioned upgrade and uninstall. The proposed product IDs and GUIDs still require maintainer identity review before release. Candidate application ID `org.localwright.FileStudio` is not a verified owner namespace or trademark. Product GUID generated deterministically as a proposed identifier, not an existing registered product. Review before fixing identity. Linux and macOS require real-device validation. No signing keys, service accounts or secrets are included.
+Windows MSI and EXE use the same product identity and payload, with stable per-studio upgrade codes. The workflow checks native package and executable architecture and exercises a versioned upgrade and uninstall. The proposed product IDs and GUIDs still require maintainer identity review before release. Candidate application ID `org.localwright.FileStudio` is not a verified owner namespace or trademark. The current MSI and Burn upgrade GUIDs are stable development identifiers, not approval of product ownership. Linux and macOS require real-device validation. No signing keys, service accounts or secrets are included.
 
 ## Manually triggered portable previews
 
@@ -39,3 +39,8 @@ The manually triggered `linux-appimage-lifecycle` mode acquires native, hash-pin
 ### Windows installer lifecycle
 
 The manual `windows-installer-lifecycle` mode pins WiX Toolset 5.0.2 and its matching Burn extension. It builds MSI and Burn setup executables from the same native payload at versions 0.1.0 and 0.1.1, installs each family on a matching x64 or ARM64 runner, verifies application launch and a representative offline CLI operation, upgrades to the higher version, uninstalls, and checks that settings and user data remain. The generated artifacts are unsigned internal packages; private engine/model packs, clean-host dependency closure, code signing, and release identity are not established by this workflow. Results must be read from the exact successful run and artifact before any matrix cells are changed.
+
+
+### Linux Flatpak lifecycle
+
+The manual `linux-flatpak-lifecycle` mode provisions the Freedesktop Platform/SDK 24.08 on the matching native runner, builds two SHA-256-pinned local-input bundles, disables the Flatpak remote, then tests local bundle install, sandbox permissions, offline CLI smoke, GUI process startup, versioned update, removal, and user-data preservation. The app requests Wayland/X11, GPU, the desktop file chooser portal, and PulseAudio only in Speech Studio; no network or broad filesystem permission is requested. The app bundle does not embed the runtime, and portal chooser interaction, visible-window verification, private engines/models, and signed release status remain outside this evidence.

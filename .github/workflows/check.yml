@@ -87,7 +87,7 @@ jobs:
           python3 -m json.tool docs/capabilities.json > /dev/null
           python3 -m json.tool packaging/config.json > /dev/null
           python3 -m json.tool packaging/appimage/assets.json > /dev/null
-          python3 -m py_compile packaging/portable.py packaging/portable_lifecycle.py packaging/dmg_lifecycle.py packaging/appimage_lifecycle.py packaging/appimage/prepare_tools.py
+          python3 -m py_compile packaging/package.py packaging/portable.py packaging/portable_lifecycle.py packaging/dmg_lifecycle.py packaging/appimage_lifecycle.py packaging/windows_installer_lifecycle.py packaging/flatpak_lifecycle.py packaging/appimage/prepare_tools.py
           python3 -m unittest discover -s packaging -p 'test_*.py'
       - name: Check patch whitespace
         env:

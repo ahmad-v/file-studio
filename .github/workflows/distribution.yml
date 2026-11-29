@@ -20,6 +20,7 @@ on:
           - portable-preview
           - windows-portable-lifecycle
           - windows-installer-lifecycle
+          - linux-flatpak-lifecycle
           - macos-dmg-lifecycle
           - linux-appimage-lifecycle
           - linux-deb-lifecycle
@@ -38,6 +39,72 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  linux-flatpak-lifecycle:
+    if: inputs.mode == 'linux-flatpak-lifecycle'
+    name: Linux Flatpak lifecycle (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    concurrency:
+      group: package-flatpak-${{ github.workflow }}-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            arch: X64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: ARM64
+    env:
+      CARGO_TERM_COLOR: always
+      BUILD_TARGET: ${{ matrix.target }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify native runner architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+      - name: Install Flatpak build and GUI smoke tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder xvfb dbus-x11 libxkbcommon-dev libwayland-dev libasound2-dev
+      - name: Install the reviewed Freedesktop 24.08 build runtime
+        run: |
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user --assumeyes --noninteractive flathub org.freedesktop.Platform//24.08 org.freedesktop.Sdk//24.08
+      - name: Build native locked studio executable
+        run: cargo build --locked --release --target "$BUILD_TARGET"
+      - name: Build two local Flatpak bundles
+        run: |
+          app_name="${GITHUB_REPOSITORY##*/}"
+          binary="target/$BUILD_TARGET/release/$app_name"
+          python3 packaging/package.py --target "$BUILD_TARGET" --format flatpak --development-unsigned --package-version 0.1.0 --binary "$binary" --output-dir dist/flatpak-v1
+          python3 packaging/package.py --target "$BUILD_TARGET" --format flatpak --development-unsigned --package-version 0.1.1 --binary "$binary" --output-dir dist/flatpak-v2
+      - name: Install locally, run offline, upgrade, and preserve data on removal
+        run: |
+          app_name="${GITHUB_REPOSITORY##*/}"
+          arch_target="$BUILD_TARGET"
+          python3 packaging/flatpak_lifecycle.py \
+            --target "$arch_target" \
+            --v1 "dist/flatpak-v1/$app_name-0.1.0-$BUILD_TARGET.flatpak" \
+            --v2 "dist/flatpak-v2/$app_name-0.1.1-$BUILD_TARGET.flatpak" \
+            --output dist/flatpak-verified --evidence "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ${{ github.event.repository.name }}-flatpak-lifecycle-${{ matrix.target }}
+          path: |
+            dist/flatpak-verified/
+            ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+
   windows-installer-lifecycle:
     if: inputs.mode == 'windows-installer-lifecycle'
     name: Windows MSI and EXE lifecycle (${{ matrix.target }})
