@@ -218,13 +218,64 @@ jobs:
           test -f "/usr/share/metainfo/$app_id.metainfo.xml"
           test -f "/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
           du -sb "/usr/lib/$app_name" > "$RUNNER_TEMP/evidence/installed-bytes.txt"
-          "/usr/bin/$app_name" --cli --help > "$RUNNER_TEMP/evidence/cli-help.txt"
+          mkdir -p "$RUNNER_TEMP/lifecycle-input"
+          input="$RUNNER_TEMP/lifecycle-input/source"
+          output="$RUNNER_TEMP/evidence/operation-output"
+          app="/usr/bin/$app_name"
+          case "$app_name" in
+            document-studio)
+              input="$input.md"
+              output="$RUNNER_TEMP/evidence/converted.html"
+              printf '# Package lifecycle\n\nOffline conversion check: café.\n' > "$input"
+              operation=(--cli markdown-html "$input" "$output" '{"title":"Package lifecycle","language":"en"}')
+              ;;
+            file-studio)
+              printf 'File Studio installed operation fixture\n' > "$input.txt"
+              input="$input.txt"
+              output="$RUNNER_TEMP/evidence/inspection.json"
+              operation=(--cli inspect "$input" "$output" "")
+              ;;
+            data-studio)
+              input="$input.csv"
+              printf 'group,value\nA,1\nA,2\nB,3\n' > "$input"
+              operation=(--cli counts "$input" "" "group")
+              ;;
+            speech-studio)
+              input="$input.wav"
+              python3 - "$input" <<'PYWAV'
+          import sys, wave
+          with wave.open(sys.argv[1], "wb") as audio:
+              audio.setnchannels(1)
+              audio.setsampwidth(2)
+              audio.setframerate(16000)
+              audio.writeframes(bytes(16000 * 2))
+          PYWAV
+              operation=(--cli audio-info "$input" "" "")
+              ;;
+            *) echo "Unexpected studio package: $app_name" >&2; exit 1 ;;
+          esac
+          source_sha256="$(sha256sum "$input" | cut -d ' ' -f 1)"
           trace="$RUNNER_TEMP/evidence/network.trace"
-          strace -f -qq -e trace=network -o "$trace" "/usr/bin/$app_name" --cli --help
+          strace -f -qq -e trace=network -o "$trace" "$app" "${operation[@]}" > "$RUNNER_TEMP/evidence/operation-output.txt" 2>&1
           if grep -Eq 'socket\(AF_INET6?,|connect\(.*sa_family=AF_INET6?|sendto\(.*sa_family=AF_INET6?|sendmsg\(.*sa_family=AF_INET6?' "$trace"; then
-            echo 'The installed headless CLI attempted IP network access' >&2
+            echo 'The installed headless operation attempted IP network access' >&2
             exit 1
           fi
+          case "$app_name" in
+            document-studio) grep -q '<h1>Package lifecycle</h1>' "$output" ;;
+            file-studio)
+              python3 - "$output" <<'PYJSON'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              report = json.load(source)
+          assert report["sha256"] and report["bytes"] > 0
+          PYJSON
+              ;;
+            data-studio) grep -q '"rows": 3' "$RUNNER_TEMP/evidence/operation-output.txt" ;;
+            speech-studio) grep -q '16000 samples, 1.000 seconds' "$RUNNER_TEMP/evidence/operation-output.txt" ;;
+          esac
+          test "$source_sha256" = "$(sha256sum "$input" | cut -d ' ' -f 1)"
+          cp "$input" "$RUNNER_TEMP/evidence/"
           set +e
           xvfb-run -a timeout --signal=TERM --kill-after=5s 12s "/usr/lib/$app_name/$app_name" > "$RUNNER_TEMP/evidence/gui.log" 2>&1
           gui_status=$?
