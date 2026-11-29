@@ -636,12 +636,18 @@ impl StudioUi {
                     self.selected_operation.as_str(),
                     "office-metadata" | "office-strip-metadata"
                 );
+                let wave_metadata = matches!(
+                    self.selected_operation.as_str(),
+                    "wav-metadata" | "wav-strip-metadata"
+                );
                 return Task::perform(
                     async move {
                         let dialog =
                             rfd::AsyncFileDialog::new().set_title("Select operation input file");
                         let dialog = if office_metadata {
                             dialog.add_filter("Office Open XML", &["docx", "xlsx", "pptx"])
+                        } else if wave_metadata {
+                            dialog.add_filter("RIFF/WAVE audio", &["wav"])
                         } else {
                             dialog
                         };
@@ -690,12 +696,14 @@ impl StudioUi {
                 }
             }
             Message::BrowseOutput => {
-                let office_extension = if self.selected_operation == "office-strip-metadata" {
+                let selected_extension = if self.selected_operation == "office-strip-metadata" {
                     Path::new(&self.input_path)
                         .extension()
                         .and_then(|extension| extension.to_str())
                         .map(str::to_ascii_lowercase)
                         .filter(|extension| matches!(extension.as_str(), "docx" | "xlsx" | "pptx"))
+                } else if self.selected_operation == "wav-strip-metadata" {
+                    Some("wav".to_owned())
                 } else {
                     None
                 };
@@ -703,9 +711,9 @@ impl StudioUi {
                     async move {
                         let dialog =
                             rfd::AsyncFileDialog::new().set_title("Choose a new output file");
-                        let dialog = if let Some(extension) = office_extension {
+                        let dialog = if let Some(extension) = selected_extension {
                             dialog.add_filter(
-                                "Matching Office Open XML package",
+                                "Matching format",
                                 &[extension.as_str()],
                             )
                         } else {
