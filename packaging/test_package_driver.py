@@ -4,11 +4,30 @@ import unittest
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 from package import CFG, R, build, linux_tree
 
 
 class LinuxPackageStagingTests(unittest.TestCase):
+    def test_unapproved_identity_still_blocks_configured_package_path(self):
+        self.assertIs(CFG["approved_identity"], False)
+        result = subprocess.run(
+            [
+                sys.executable,
+                R / "packaging/package.py",
+                "--target",
+                "x86_64-unknown-linux-gnu",
+                "--format",
+                "deb",
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Set reviewed package identity", result.stderr)
+
     def test_unsigned_development_package_includes_notices_and_provisional_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "root"
