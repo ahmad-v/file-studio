@@ -377,7 +377,7 @@ fn preflight<R: Read + std::io::Seek>(
         }
         let file = entry.name.trim_end_matches('/').to_ascii_lowercase();
         for (index, _) in file.match_indices('/') {
-            if file_names.contains(&file[..index].to_owned()) {
+            if file_names.contains(&file[..index]) {
                 return Err(Error::input(
                     "Office ZIP file path conflicts with a nested entry",
                 ));
@@ -788,7 +788,7 @@ mod tests {
         let options = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
         for index in 0..input.len() {
             let mut member = input.by_index(index).unwrap();
-            let name = member.name().unwrap().to_owned();
+            let name = member.name().unwrap().into_owned();
             writer.start_file(name, options).unwrap();
             std::io::copy(&mut member, &mut writer).unwrap();
         }
