@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Experimental packaging only. Runs on the native build host, never inside the studio."""
-import argparse, hashlib, json, os, pathlib, platform, plistlib, re, shutil, subprocess, tempfile, zipfile
+import argparse, hashlib, json, os, pathlib, platform, plistlib, re, shlex, shutil, subprocess, tempfile, zipfile
 R=pathlib.Path(__file__).resolve().parents[1]
 CFG=json.loads((R/'packaging/config.json').read_text())
 TARGETS={x['target']:x for x in CFG['targets']}
@@ -103,6 +103,53 @@ def rtf_license(text):
                 pieces.append(f'\\u{signed}?')
     return r'{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\f0\fs18 ' + ''.join(pieces) + '}'
 
+def flatpak_source(path, staging):
+    """Stage a local, hash-pinned input for the Flatpak build sandbox."""
+    staged=staging/path.name
+    shutil.copy2(path,staged)
+    return {'type':'file','path':path.name,'sha256':hashlib.sha256(staged.read_bytes()).hexdigest()}
+
+def flatpak_manifest(tree,staging,version):
+    """Render a portal-only manifest with hash-pinned local payload and metadata."""
+    n=CFG['name'];app_id=CFG['app_id'];staging.mkdir(parents=True,exist_ok=True)
+    sources=[flatpak_source(item,staging) for item in sorted(tree.iterdir()) if item.is_file()]
+    version_file=staging/'PACKAGE_VERSION.txt';version_file.write_text(version+'\n',encoding='utf-8')
+    sources.append({'type':'file','path':version_file.name,'sha256':hashlib.sha256(version_file.read_bytes()).hexdigest()})
+    for filename in (app_id+'.desktop',app_id+'.metainfo.xml',app_id+'.svg'):
+        sources.append(flatpak_source(R/'packaging/linux'/filename,staging))
+    q=shlex.quote
+    commands=[f'install -Dm755 {q(n)} /app/bin/{q(n)}']
+    for filename in sorted(item.name for item in tree.iterdir() if item.is_file()):
+        if filename!=n:commands.append(f'install -Dm644 {q(filename)} /app/share/doc/{q(n)}/{q(filename)}')
+    commands.extend([
+        f'install -Dm644 PACKAGE_VERSION.txt /app/share/{q(n)}/PACKAGE_VERSION.txt',
+        f'install -Dm644 {q(app_id + ".desktop")} /app/share/applications/{q(app_id + ".desktop")}',
+        f'install -Dm644 {q(app_id + ".metainfo.xml")} /app/share/metainfo/{q(app_id + ".metainfo.xml")}',
+        f'install -Dm644 {q(app_id + ".svg")} /app/share/icons/hicolor/scalable/apps/{q(app_id + ".svg")}',
+    ])
+    finish_args=['--socket=wayland','--socket=fallback-x11','--device=dri','--talk-name=org.freedesktop.portal.Desktop']
+    if n=='speech-studio':finish_args.append('--socket=pulseaudio')
+    return {'id':app_id,'runtime':'org.freedesktop.Platform','runtime-version':'24.08',
+        'sdk':'org.freedesktop.Sdk','command':n,'finish-args':finish_args,
+        'modules':[{'name':n,'buildsystem':'simple','build-commands':commands,'sources':sources}]}
+
+def flatpak_build(target,binpath,tree,out,version):
+    """Build an unsigned Flatpak from the locked native binary and license payload."""
+    n=CFG['name'];app_id=CFG['app_id'];arm=target.startswith('aarch64')
+    stem=f'{n}-{version}-'+('aarch64-unknown-linux-gnu' if arm else 'x86_64-unknown-linux-gnu')
+    flatpak_arch='aarch64' if arm else 'x86_64'
+    with tempfile.TemporaryDirectory(prefix='studio-flatpak-') as temporary:
+        t=pathlib.Path(temporary);staging=t/'sources'
+        manifest=flatpak_manifest(tree,staging,version)
+        manifest_path=staging/'manifest.json';manifest_path.write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
+        repo=t/'repo';build_dir=t/'build'
+        # Keep the exported OSTree ref aligned with the branch consumed by
+        # build-bundle and the versioned local-install lifecycle test.
+        call(need('flatpak-builder'),'--force-clean','--default-branch=stable',f'--repo={repo}',build_dir,manifest_path)
+        dest=out/(stem+'.flatpak')
+        call(need('flatpak'),'build-bundle',f'--arch={flatpak_arch}',repo,dest,app_id,'stable')
+        return dest
+
 def build(fmt,target,binpath,out,version,development_unsigned=False):
     n,title,ver=CFG['name'],CFG['title'],version;arm=target.startswith('aarch64');stem=f'{n}-{ver}-{target}'
     with tempfile.TemporaryDirectory(prefix='studio-package-') as tmp:
@@ -198,7 +245,7 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
             shutil.copy2(R/'packaging/appimage/NOTICE.md',runtime_notices/'APPIMAGE_RUNTIME_NOTICE.md')
             call(p,'--appimage-extract-and-run','--runtime-file',str(rt),appdir,out/(stem+'.AppImage'))
         elif fmt=='flatpak':
-            raise SystemExit('Blocked: generate reviewed Cargo vendor source and pinned runtime commits, then use flatpak-builder with packaging/flatpak/manifest.yml.template.')
+            flatpak_build(target,binpath,tree,out,ver)
         else:raise SystemExit('Unknown format')
 
 def main():
