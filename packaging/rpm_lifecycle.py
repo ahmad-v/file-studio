@@ -161,9 +161,12 @@ def main() -> int:
         run(["ldd", installed_binary], output=(args.evidence / "ldd.txt").open("w", encoding="utf-8"))
         if "not found" in (args.evidence / "ldd.txt").read_text(encoding="utf-8"):
             raise RuntimeError("an installed binary dependency could not be resolved")
-        run(["rpm", "--root", root, "--dbpath", rpmdb, "-q", "--qf", "%{VERSION}-%{RELEASE}", APP],
-            output=(args.evidence / "installed-v1.txt").open("w", encoding="utf-8"))
-        (args.evidence / "installed-v1.txt").write_text("0.1.0-1.alpha1\n", encoding="utf-8")
+        installed_v1 = run([
+            "rpm", "--root", root, "--dbpath", rpmdb, "-q", "--qf", "%{VERSION}-%{RELEASE}", APP
+        ]).stdout
+        if installed_v1 != "0.1.0-1.alpha1":
+            raise RuntimeError(f"initial RPM install has unexpected version: {installed_v1!r}")
+        (args.evidence / "installed-v1.txt").write_text(installed_v1 + "\n", encoding="utf-8")
         (args.evidence / "package-architecture.txt").write_text(expected_arch + "\n", encoding="utf-8")
         shutil.copy2(rpm1, args.evidence / rpm1.name)
         shutil.copy2(rpm2, args.evidence / rpm2.name)
