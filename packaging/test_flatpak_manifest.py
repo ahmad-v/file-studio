@@ -14,7 +14,7 @@ class FlatpakManifestTests(unittest.TestCase):
             (payload/CFG["name"]).write_bytes(b"native executable fixture")
             (payload/"THIRD_PARTY_NOTICES.md").write_text("notice fixture\n",encoding="utf-8")
             manifest=flatpak_manifest(payload,root/"sources","0.1.0")
-            self.assertEqual(manifest["app-id"],CFG["app_id"])
+            self.assertEqual(manifest["id"],CFG["app_id"])
             self.assertEqual(manifest["runtime-version"],"24.08")
             self.assertNotIn("--share=network",manifest["finish-args"])
             self.assertIn("--talk-name=org.freedesktop.portal.Desktop",manifest["finish-args"])

@@ -129,7 +129,7 @@ def flatpak_manifest(tree,staging,version):
     ])
     finish_args=['--socket=wayland','--socket=fallback-x11','--device=dri','--talk-name=org.freedesktop.portal.Desktop']
     if n=='speech-studio':finish_args.append('--socket=pulseaudio')
-    return {'app-id':app_id,'runtime':'org.freedesktop.Platform','runtime-version':'24.08',
+    return {'id':app_id,'runtime':'org.freedesktop.Platform','runtime-version':'24.08',
         'sdk':'org.freedesktop.Sdk','command':n,'finish-args':finish_args,
         'modules':[{'name':n,'buildsystem':'simple','build-commands':commands,'sources':sources}]}
 
