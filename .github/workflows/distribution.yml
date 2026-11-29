@@ -70,7 +70,7 @@ jobs:
       - name: Install GUI, tracing and build prerequisites
         run: |
           sudo apt-get update
-          sudo apt-get install -y libxkbcommon-dev libwayland-dev strace xvfb
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev strace xvfb
       - name: Restore release Cargo dependencies and target
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:

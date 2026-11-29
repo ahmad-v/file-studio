@@ -31,6 +31,12 @@ def resolve_lifecycle_paths(output: Path, evidence: Path) -> tuple[Path, Path]:
     return output.expanduser().resolve(), evidence.expanduser().resolve()
 
 
+def gui_startup_error(log_path: Path, returncode: int) -> str:
+    """Surface captured GUI stderr when a packaged GUI exits during smoke testing."""
+    details = log_path.read_text(encoding="utf-8", errors="replace").strip()
+    return f"GUI process exited during startup ({returncode}); captured output:\n{details[-4000:]}"
+
+
 def has_external_network_syscall(trace: str) -> bool:
     return bool(re.search(r"(?:socket|connect|sendto|recvfrom|sendmsg|recvmsg)\([^\n]*(?:AF_INET6?|sin6?_port)", trace))
 
@@ -133,7 +139,7 @@ def main() -> int:
             try:
                 time.sleep(8)
                 if process.poll() is not None:
-                    raise RuntimeError(f"GUI process exited during startup ({process.returncode})")
+                    raise RuntimeError(gui_startup_error(gui_log, process.returncode))
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGTERM)
