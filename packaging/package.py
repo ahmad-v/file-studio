@@ -175,7 +175,7 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
             license_source=R/'LICENSE'
             if not license_source.is_file(): raise SystemExit('Repository license is required for the offline installer UI')
             license_path.write_text(rtf_license(license_source.read_text(encoding='utf-8',errors='replace')),encoding='ascii')
-            bundle_args=[wix,'build','-arch',is_arm,'-ext','WixToolset.Bal.wixext',
+            bundle_args=[wix,'build','-arch',is_arm,'-ext','WixToolset.BootstrapperApplications.wixext',
                 '-d',f'ProductName={title}','-d','Manufacturer=Localwright Development (unapproved)',
                 '-d',f'BundleVersion={windows_bundle_version(ver)}','-d',f'MsiPath={msi}',
                 '-d',f'LicenseRtf={license_path}','-o',out/(stem+'-setup.exe'),
