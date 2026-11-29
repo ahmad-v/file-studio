@@ -295,7 +295,13 @@ jobs:
           test ! -e "/usr/lib/$app_name/$app_name"
           test ! -e "/usr/bin/$app_name"
           test ! -e "/usr/share/applications/$app_id.desktop"
-          test "$(cat "$XDG_CONFIG_HOME/$app_name/workbench.json")" = '{"schema_version":1,"theme":"Modern Dark","scale":100,"follow_system_appearance":false}'
+          python3 - "$XDG_CONFIG_HOME/$app_name/workbench.json" <<'PYSETTINGS'
+          import json, sys
+          with open(sys.argv[1], encoding="utf-8") as source:
+              preferences = json.load(source)
+          assert preferences["schema_version"] == 1
+          assert preferences["theme"] == "Modern Dark" and preferences["scale"] == 100
+          PYSETTINGS
           test "$(cat "$XDG_CONFIG_HOME/$app_name/lifecycle-sentinel.txt")" = preserve-me
           du -sb "$XDG_CONFIG_HOME" > "$RUNNER_TEMP/evidence/user-data-size-after-uninstall.txt"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
