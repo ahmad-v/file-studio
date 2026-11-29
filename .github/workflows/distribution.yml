@@ -1,6 +1,15 @@
 name: Distribution preview
 
 on:
+  push:
+    branches: [codex/rpm-lifecycle]
+    paths:
+      - 'packaging/**'
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/distribution.yml'
   workflow_dispatch:
     inputs:
       mode:
@@ -10,6 +19,7 @@ on:
         options:
           - portable-preview
           - linux-deb-lifecycle
+          - linux-rpm-lifecycle
         default: portable-preview
 
 permissions:
@@ -318,6 +328,74 @@ jobs:
           name: ${{ github.event.repository.name }}-deb-lifecycle-${{ matrix.target }}
           path: |
             dist/lifecycle/
+            ${{ runner.temp }}/evidence/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  rpm-lifecycle:
+    if: inputs.mode == 'linux-rpm-lifecycle' || github.event_name == 'push'
+    name: Native RPM lifecycle (${{ matrix.target }})
+    concurrency:
+      group: package-lifecycle-${{ github.workflow }}-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            arch: X64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: ARM64
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify native runner architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+      - name: Install RPM and lifecycle prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libasound2-dev xvfb strace desktop-file-utils
+      - name: Cache Cargo dependencies and target output
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target
+          key: file-studio-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml') }}-release-default-gui-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            file-studio-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml') }}-release-default-gui-
+      - name: Build native application binary
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          CARGO_PROFILE_RELEASE_STRIP: symbols
+        run: cargo build --locked --release --target "$BUILD_TARGET"
+      - name: Build and exercise RPM lifecycle
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 packaging/rpm_lifecycle.py \
+            --target "$BUILD_TARGET" \
+            --binary "target/$BUILD_TARGET/release/file-studio" \
+            --output dist/rpm-lifecycle \
+            --evidence "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: file-studio-rpm-lifecycle-${{ matrix.target }}
+          path: |
+            dist/rpm-lifecycle/
             ${{ runner.temp }}/evidence/
           if-no-files-found: error
           retention-days: 30
