@@ -2,7 +2,7 @@
 //! classes represented by RIFF/WAVE `LIST/INFO` and Broadcast Wave `bext`.
 //! This is intentionally not a general audio metadata sanitizer.
 
-use localwright_core::{Error, ErrorKind, Job, Result, write_new};
+use localwright_core::{write_new, Error, ErrorKind, Job, Result};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
@@ -49,7 +49,8 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
     }
     let mut chunks = parse_chunks(&mut source, opened.len(), job)?;
     for chunk in &mut chunks {
-        chunk.remove = chunk.id == *b"bext" || (chunk.id == *b"LIST" && is_info_list(&mut source, chunk)?);
+        chunk.remove =
+            chunk.id == *b"bext" || (chunk.id == *b"LIST" && is_info_list(&mut source, chunk)?);
     }
     let mut info = Vec::new();
     let mut broadcast = Vec::new();
@@ -79,7 +80,9 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
 
     if let Some(output) = output {
         if input == output || fs::canonicalize(input).ok() == fs::canonicalize(output).ok() {
-            return Err(Error::input("Choose a different output path; the source is preserved"));
+            return Err(Error::input(
+                "Choose a different output path; the source is preserved",
+            ));
         }
         let after = fs::symlink_metadata(input)?;
         if after.len() != before.len() || after.modified().ok() != before.modified().ok() {
@@ -104,9 +107,15 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
             let riff_size = end
                 .checked_sub(8)
                 .filter(|size| *size <= u64::from(u32::MAX))
-                .ok_or_else(|| Error::new(ErrorKind::Limit, "Sanitized WAV exceeds RIFF size limits"))?;
+                .ok_or_else(|| {
+                    Error::new(ErrorKind::Limit, "Sanitized WAV exceeds RIFF size limits")
+                })?;
             destination.seek(SeekFrom::Start(4))?;
-            destination.write_all(&u32::try_from(riff_size).expect("RIFF size was bounded").to_le_bytes())?;
+            destination.write_all(
+                &u32::try_from(riff_size)
+                    .expect("RIFF size was bounded")
+                    .to_le_bytes(),
+            )?;
             let source_after = source.metadata()?;
             let path_after = fs::symlink_metadata(input)?;
             let identity_after = file_id::get_low_res_file_id(input).ok();
@@ -155,14 +164,21 @@ fn parse_chunks(file: &mut File, length: u64, job: &Job) -> Result<Vec<Chunk>> {
             "Expected RIFF/WAVE; RF64 and other WAVE variants are not supported",
         ));
     }
-    let declared = u64::from(u32::from_le_bytes(header[4..8].try_into().expect("four bytes"))) + 8;
-    if declared != length { return Err(Error::input("RIFF size does not match the file length")); }
+    let declared = u64::from(u32::from_le_bytes(
+        header[4..8].try_into().expect("four bytes"),
+    )) + 8;
+    if declared != length {
+        return Err(Error::input("RIFF size does not match the file length"));
+    }
     let mut position = 12u64;
     let mut chunks = Vec::new();
     while position < declared {
         job.check()?;
         if chunks.len() >= MAX_CHUNKS {
-            return Err(Error::new(ErrorKind::Limit, "WAV chunk count limit exceeded"));
+            return Err(Error::new(
+                ErrorKind::Limit,
+                "WAV chunk count limit exceeded",
+            ));
         }
         if declared - position < 8 {
             return Err(Error::input("Truncated WAV chunk header"));
@@ -184,26 +200,37 @@ fn parse_chunks(file: &mut File, length: u64, job: &Job) -> Result<Vec<Chunk>> {
         });
         position = next;
     }
-    if position != declared { return Err(Error::input("Malformed WAV chunk alignment")); }
+    if position != declared {
+        return Err(Error::input("Malformed WAV chunk alignment"));
+    }
     if !chunks
         .iter()
         .any(|chunk| chunk.id == *b"fmt " && chunk.size >= 16)
         || !chunks.iter().any(|chunk| chunk.id == *b"data")
     {
-        return Err(Error::input("WAV is missing a valid format or audio data chunk"));
+        return Err(Error::input(
+            "WAV is missing a valid format or audio data chunk",
+        ));
     }
     Ok(chunks)
 }
 
 fn is_info_list(file: &mut File, chunk: &Chunk) -> Result<bool> {
-    if chunk.size < 4 { return Ok(false); }
+    if chunk.size < 4 {
+        return Ok(false);
+    }
     file.seek(SeekFrom::Start(chunk.start))?;
     let mut kind = [0; 4];
     file.read_exact(&mut kind)?;
     Ok(&kind == b"INFO")
 }
 
-fn parse_info_list(file: &mut File, chunk: &Chunk, budget: &mut u64, job: &Job) -> Result<Vec<Value>> {
+fn parse_info_list(
+    file: &mut File,
+    chunk: &Chunk,
+    budget: &mut u64,
+    job: &Job,
+) -> Result<Vec<Value>> {
     let size = u64::from(chunk.size).saturating_sub(4);
     charge_metadata(size, budget)?;
     let mut bytes = vec![
@@ -217,7 +244,9 @@ fn parse_info_list(file: &mut File, chunk: &Chunk, budget: &mut u64, job: &Job) 
     let mut position = 0usize;
     while position < bytes.len() {
         job.check()?;
-        if bytes.len() - position < 8 { return Err(Error::input("Malformed RIFF INFO subchunk")); }
+        if bytes.len() - position < 8 {
+            return Err(Error::input("Malformed RIFF INFO subchunk"));
+        }
         let id = &bytes[position..position + 4];
         let length = usize::try_from(u32::from_le_bytes(
             bytes[position + 4..position + 8]
@@ -232,20 +261,28 @@ fn parse_info_list(file: &mut File, chunk: &Chunk, budget: &mut u64, job: &Job) 
             .ok_or_else(|| Error::input("Truncated RIFF INFO value"))?;
         if values.len() < MAX_FIELDS {
             let sample = &bytes[position..end.min(position + MAX_FIELD_BYTES)];
-            let text = String::from_utf8_lossy(sample).trim_end_matches(['\0', ' ', '\r', '\n']).to_owned();
+            let text = String::from_utf8_lossy(sample)
+                .trim_end_matches(['\0', ' ', '\r', '\n'])
+                .to_owned();
             values.push(json!({"id": String::from_utf8_lossy(id).to_string(), "value": text, "truncated": length > MAX_FIELD_BYTES}));
         }
         position = end
             .checked_add(length & 1)
             .ok_or_else(|| Error::input("RIFF INFO position overflow"))?;
-        if position > bytes.len() { return Err(Error::input("Missing RIFF INFO padding byte")); }
+        if position > bytes.len() {
+            return Err(Error::input("Missing RIFF INFO padding byte"));
+        }
     }
     Ok(values)
 }
 
 fn parse_bext(file: &mut File, chunk: &Chunk) -> Result<Vec<Value>> {
     const FIXED: usize = 602;
-    if chunk.size < FIXED as u32 { return Err(Error::input("BWF bext chunk is shorter than the standard fixed fields")); }
+    if chunk.size < FIXED as u32 {
+        return Err(Error::input(
+            "BWF bext chunk is shorter than the standard fixed fields",
+        ));
+    }
     let mut bytes = [0u8; FIXED];
     file.seek(SeekFrom::Start(chunk.start))?;
     file.read_exact(&mut bytes)?;
@@ -254,8 +291,11 @@ fn parse_bext(file: &mut File, chunk: &Chunk) -> Result<Vec<Value>> {
             .trim_end_matches(['\0', ' '])
             .to_owned()
     };
-    let reference = u64::from(u32::from_le_bytes(bytes[338..342].try_into().expect("four bytes")))
-        | (u64::from(u32::from_le_bytes(bytes[342..346].try_into().expect("four bytes"))) << 32);
+    let reference = u64::from(u32::from_le_bytes(
+        bytes[338..342].try_into().expect("four bytes"),
+    )) | (u64::from(u32::from_le_bytes(
+        bytes[342..346].try_into().expect("four bytes"),
+    )) << 32);
     Ok(vec![
         json!({"key":"description","value":text(0,256)}),
         json!({"key":"originator","value":text(256,288)}),
@@ -269,19 +309,35 @@ fn parse_bext(file: &mut File, chunk: &Chunk) -> Result<Vec<Value>> {
 }
 
 fn charge_metadata(bytes: u64, budget: &mut u64) -> Result<()> {
-    *budget = budget.checked_add(bytes).filter(|total| *total <= MAX_METADATA_BYTES)
+    *budget = budget
+        .checked_add(bytes)
+        .filter(|total| *total <= MAX_METADATA_BYTES)
         .ok_or_else(|| Error::new(ErrorKind::Limit, "WAV metadata inspection budget exceeded"))?;
     Ok(())
 }
 
-fn append_limited(target: &mut Vec<Value>, values: Vec<Value>, warnings: &mut Vec<String>, label: &str) {
+fn append_limited(
+    target: &mut Vec<Value>,
+    values: Vec<Value>,
+    warnings: &mut Vec<String>,
+    label: &str,
+) {
     let remaining = MAX_FIELDS.saturating_sub(target.len());
     let truncated = values.len() > remaining;
     target.extend(values.into_iter().take(remaining));
-    if truncated { warnings.push(format!("{label} field limit reached; later values may be omitted")); }
+    if truncated {
+        warnings.push(format!(
+            "{label} field limit reached; later values may be omitted"
+        ));
+    }
 }
 
-fn copy_exact(source: &mut File, destination: &mut File, mut remaining: u64, job: &Job) -> Result<()> {
+fn copy_exact(
+    source: &mut File,
+    destination: &mut File,
+    mut remaining: u64,
+    job: &Job,
+) -> Result<()> {
     let mut buffer = [0u8; 64 * 1024];
     while remaining > 0 {
         job.check()?;
@@ -299,7 +355,7 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    fn chunk(id: &[u8;4], bytes: &[u8]) -> Vec<u8> {
+    fn chunk(id: &[u8; 4], bytes: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(id);
         out.extend_from_slice(&u32::try_from(bytes.len()).unwrap().to_le_bytes());
@@ -320,15 +376,27 @@ mod tests {
         out
     }
     fn info_chunk() -> Vec<u8> {
-        let mut info = b"INFO".to_vec(); info.extend(chunk(b"INAM", b"Field recording\0")); chunk(b"LIST", &info)
+        let mut info = b"INFO".to_vec();
+        info.extend(chunk(b"INAM", b"Field recording\0"));
+        chunk(b"LIST", &info)
     }
-    fn format_chunk() -> Vec<u8> { chunk(b"fmt ", &[1,0,1,0,0x40,0x1f,0,0,0x80,0x3e,0,0,2,0,16,0]) }
-    fn data_chunk() -> Vec<u8> { chunk(b"data", &[1,2,3,4]) }
-    fn job() -> Job { Job::new() }
+    fn format_chunk() -> Vec<u8> {
+        chunk(
+            b"fmt ",
+            &[1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0],
+        )
+    }
+    fn data_chunk() -> Vec<u8> {
+        chunk(b"data", &[1, 2, 3, 4])
+    }
+    fn job() -> Job {
+        Job::new()
+    }
 
     #[test]
     fn inspects_wave_info_without_reading_audio_payload() {
-        let d = tempdir().unwrap(); let p = d.path().join("input.wav");
+        let d = tempdir().unwrap();
+        let p = d.path().join("input.wav");
         fs::write(&p, wav(&[format_chunk(), info_chunk(), data_chunk()])).unwrap();
         let report = process(&p, None, &job()).unwrap();
         assert_eq!(report["info_fields"][0]["id"], "INAM");
@@ -338,13 +406,19 @@ mod tests {
 
     #[test]
     fn strips_info_copy_on_write_and_preserves_audio_chunks() {
-        let d = tempdir().unwrap(); let p = d.path().join("input.wav"); let out = d.path().join("clean.wav");
-        let original = wav(&[format_chunk(), info_chunk(), data_chunk()]); fs::write(&p, &original).unwrap();
+        let d = tempdir().unwrap();
+        let p = d.path().join("input.wav");
+        let out = d.path().join("clean.wav");
+        let original = wav(&[format_chunk(), info_chunk(), data_chunk()]);
+        fs::write(&p, &original).unwrap();
         process(&p, Some(&out), &job()).unwrap();
         assert_eq!(fs::read(&p).unwrap(), original);
         let cleaned = fs::read(&out).unwrap();
         assert_eq!(&cleaned[..4], b"RIFF");
-        assert_eq!(u32::from_le_bytes(cleaned[4..8].try_into().unwrap()) as usize + 8, cleaned.len());
+        assert_eq!(
+            u32::from_le_bytes(cleaned[4..8].try_into().unwrap()) as usize + 8,
+            cleaned.len()
+        );
         assert!(!cleaned.windows(4).any(|window| window == b"LIST"));
         assert!(cleaned.windows(4).any(|window| window == b"data"));
     }
@@ -365,18 +439,26 @@ mod tests {
         assert_eq!(report["broadcast_wave_fields"][0]["value"], "Field report");
         assert_eq!(report["broadcast_wave_fields"][5]["value"], 1234);
         process(&input, Some(&output), &job()).unwrap();
-        assert!(!fs::read(output).unwrap().windows(4).any(|window| window == b"bext"));
+        assert!(!fs::read(output)
+            .unwrap()
+            .windows(4)
+            .any(|window| window == b"bext"));
         assert_eq!(fs::read(&input).unwrap(), original);
     }
 
     #[test]
     fn refuses_malformed_lengths_and_existing_output() {
-        let d = tempdir().unwrap(); let p = d.path().join("input.wav");
-        let mut bytes = wav(&[format_chunk(), data_chunk()]); bytes[4..8].copy_from_slice(&0u32.to_le_bytes());
-        fs::write(&p, bytes).unwrap(); assert!(process(&p, None, &job()).is_err());
+        let d = tempdir().unwrap();
+        let p = d.path().join("input.wav");
+        let mut bytes = wav(&[format_chunk(), data_chunk()]);
+        bytes[4..8].copy_from_slice(&0u32.to_le_bytes());
+        fs::write(&p, bytes).unwrap();
+        assert!(process(&p, None, &job()).is_err());
         fs::write(&p, wav(&[format_chunk(), data_chunk()])).unwrap();
         assert!(process(&p, Some(&p), &job()).is_err());
-        let existing = d.path().join("existing.wav"); fs::write(&existing, b"keep").unwrap();
-        assert!(process(&p, Some(&existing), &job()).is_err()); assert_eq!(fs::read(existing).unwrap(), b"keep");
+        let existing = d.path().join("existing.wav");
+        fs::write(&existing, b"keep").unwrap();
+        assert!(process(&p, Some(&existing), &job()).is_err());
+        assert_eq!(fs::read(existing).unwrap(), b"keep");
     }
 }

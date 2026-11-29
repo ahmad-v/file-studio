@@ -712,10 +712,7 @@ impl StudioUi {
                         let dialog =
                             rfd::AsyncFileDialog::new().set_title("Choose a new output file");
                         let dialog = if let Some(extension) = selected_extension {
-                            dialog.add_filter(
-                                "Matching format",
-                                &[extension.as_str()],
-                            )
+                            dialog.add_filter("Matching format", &[extension.as_str()])
                         } else {
                             dialog
                         };
