@@ -837,10 +837,30 @@ mod tests {
         assert_eq!(fs::read(&index).unwrap(), index_before_collision);
         #[cfg(target_os = "linux")]
         {
+            // par2cmdline resolves member files beside the index by default.
+            // Keep the test's separate source and recovery directories, but
+            // make a disposable interoperable layout for the independent CLI.
+            let interoperability_dir = root.path().join("par2cmdline-check");
+            fs::create_dir(&interoperability_dir).unwrap();
+            for (name, bytes) in &originals {
+                fs::write(interoperability_dir.join(name), bytes).unwrap();
+            }
+            for entry in fs::read_dir(&set_dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("par2"))
+                {
+                    fs::copy(&path, interoperability_dir.join(entry.file_name())).unwrap();
+                }
+            }
+            let interoperability_index = interoperability_dir.join(index.file_name().unwrap());
             let external = Command::new("par2")
-                .current_dir(&source_dir)
+                .current_dir(&interoperability_dir)
                 .arg("verify")
-                .arg(&index)
+                .arg(interoperability_index.file_name().unwrap())
                 .output()
                 .expect("Linux CI installs par2cmdline for interoperability tests");
             assert!(
