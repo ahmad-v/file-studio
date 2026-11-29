@@ -77,6 +77,18 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
             }
         }
     }
+    let inspected_source = source.metadata()?;
+    let inspected_path = fs::symlink_metadata(input)?;
+    if inspected_source.len() != opened.len()
+        || inspected_source.modified().ok() != opened.modified().ok()
+        || inspected_path.len() != before.len()
+        || inspected_path.modified().ok() != before.modified().ok()
+        || inspected_path.file_type().is_symlink()
+        || (identity_before.is_some()
+            && file_id::get_low_res_file_id(input).ok() != identity_before)
+    {
+        return Err(Error::input("WAV changed during metadata inspection"));
+    }
 
     if let Some(output) = output {
         if input == output || fs::canonicalize(input).ok() == fs::canonicalize(output).ok() {
