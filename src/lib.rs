@@ -67,7 +67,7 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "par2-recover", label: "Recover files with PAR2", hint: "Input a .par2 index, enter the source directory as the parameter, and choose a new destination directory. Originals are read-only and never overwritten. The engine is not interruptible during repair; cancellation is checked before repair and during safe output publication." },
     Operation { id: "manifest-create", label: "Create checksum manifest", hint: "Create a versioned SHA-256 manifest for regular files below a directory. Choose a new .json output." },
     Operation { id: "manifest-verify", label: "Verify checksum manifest", hint: "Input a manifest JSON and enter its directory root as the parameter. Reports missing, changed and matching files without writing to them." },
-    Operation { id: "backup-create", label: "Create versioned directory backup", hint: "Input a directory and choose a new .fsbackup archive. Includes regular files and empty directories; symlinks and special files are rejected. Per-file SHA-256 integrity manifest." },
+    Operation { id: "backup-create", label: "Create versioned directory backup", hint: "Input a directory and choose a new .fsbackup archive. Includes regular files and empty directories; symlinks and special files are rejected. Per-file SHA-256 integrity manifest; version 2 records file modification times and Unix rwx bits." },
     Operation { id: "backup-verify", label: "Verify directory backup", hint: "Input a .fsbackup archive. Reads every file and checks its SHA-256 against the embedded versioned manifest. Optional JSON report." },
     Operation { id: "backup-restore", label: "Restore directory backup", hint: "Input a verified .fsbackup archive and choose a new destination directory. Existing destinations are never overwritten." },
     Operation {
@@ -1369,7 +1369,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         return Ok(Outcome {
             preview: serde_json::to_string_pretty(&report)?,
             written: Some(r.output),
-            warnings: vec!["This backup covers only regular files and empty directories under the selected root; it omits ownership, permissions, timestamps, ACLs, extended attributes, hard-link relationships and symbolic links. SHA-256 values detect content changes relative to the embedded manifest but do not authenticate the backup or protect against an attacker who can replace both data and manifest. This is not a system image or disaster-recovery guarantee.".into()],
+            warnings: vec!["This backup covers only regular files and empty directories under the selected root. Version 2 preserves regular-file modification times and Unix rwx permission bits (without privileged bits); legacy version 1 backups remain readable. Ownership, directory permissions, ACLs, extended attributes, hard-link relationships and symbolic links are omitted. SHA-256 values do not authenticate a backup whose data and embedded manifest can both be replaced. This is not a system image or disaster-recovery guarantee.".into()],
             ..Outcome::default()
         });
     }
@@ -1378,7 +1378,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         return Ok(Outcome {
             preview: serde_json::to_string_pretty(&report)?,
             written: Some(r.output),
-            warnings: vec!["Restored files are untrusted user data. The restore created a new directory and did not overwrite existing paths. Verify important files against a trusted independent source; the embedded manifest is not signed.".into()],
+            warnings: vec!["Restored files are untrusted user data. The restore created a new directory and did not overwrite existing paths. Version 2 restores file modification times and, on Unix, file rwx bits only after content verification; it never applies setuid, setgid or sticky bits. Legacy version 1 restores content without file metadata. Verify important files against a trusted independent source; the embedded manifest is not signed.".into()],
             ..Outcome::default()
         });
     }
