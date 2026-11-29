@@ -5,16 +5,16 @@ The target matrix retains all 15 combinations. The experimental driver checks na
 | Recipe | Status |
 |---|---|
 | Windows portable ZIP x64/ARM64 | Driver present; unverified |
-| Windows MSI x64/ARM64 | WiX source candidate; unverified |
-| Windows offline setup EXE x64/ARM64 | Burn template only; native tool validation blocked |
+| Windows MSI x64/ARM64 | WiX v5 package and native lifecycle workflow implemented; runner verification pending |
+| Windows setup EXE x64/ARM64 | WiX Burn bundle over the same MSI payload; runner verification pending |
 | Linux DEB/RPM x64/ARM64 | Driver present; dependencies and distro QA pending |
 | Linux AppImage x64/ARM64 | Driver present; reviewed pinned tool/runtime and ABI testing required |
 | Linux Flatpak x64/ARM64 | Manifest template; vendor source and pinned runtime required |
 | macOS ARM64 DMG | APP/DMG driver; ad hoc signing, not notarized, unverified |
 
-Installable packages are not currently assembled by CI. The identity in `config.json` remains unapproved, and the package driver refuses to run until that is resolved. RPM, WiX, AppImage and Flatpak tooling also need separate audited provisioning and validation. No public release workflow is provided. The Flatpak template omits network permission and grants no blanket filesystem access; portal integration is missing. These recipes are not release ready.
+A manually dispatched `windows-installer-lifecycle` workflow now builds two increasing package versions on native x64 and ARM64 Windows runners and exercises MSI plus WiX Burn setup installation, application launch, per-user Start Menu integration, upgrade, uninstall, and user-data preservation. It enforces a per-executable outbound firewall rule during smoke operations. This is unsigned development evidence only; the workflow has not yet executed on this change. Flatpak remains a manifest template without a verified portal-based lifecycle. No public release workflow is provided.
 
-Windows MSI and EXE must use the same product identity and payload, separately verify repair/upgrade/uninstall and architecture, and embed all payloads. Candidate application ID `org.localwright.FileStudio` is not a verified owner namespace or trademark. Product GUID generated deterministically as a proposed identifier, not an existing registered product. Review before fixing identity. Linux and macOS require real-device validation. No signing keys, service accounts or secrets are included.
+Windows MSI and EXE use the same product identity and payload, with stable per-studio upgrade codes. The workflow checks native package and executable architecture and exercises a versioned upgrade and uninstall. The proposed product IDs and GUIDs still require maintainer identity review before release. Candidate application ID `org.localwright.FileStudio` is not a verified owner namespace or trademark. Product GUID generated deterministically as a proposed identifier, not an existing registered product. Review before fixing identity. Linux and macOS require real-device validation. No signing keys, service accounts or secrets are included.
 
 ## Manually triggered portable previews
 
@@ -34,3 +34,8 @@ The manually triggered `macos-dmg-lifecycle` mode builds the native ARM64 applic
 ## Linux AppImage lifecycle
 
 The manually triggered `linux-appimage-lifecycle` mode acquires native, hash-pinned appimagetool and type-2 runtime assets for x64 or ARM64, preserves the runtime source archive and license, builds an unsigned development AppImage, extracts it without requiring FUSE, validates the native AppDir and metadata, runs a representative CLI operation under IPv4/IPv6 syscall tracing, and starts the GUI under Xvfb. The workflow records exact hashes and sizes. This is extraction-based hosted Ubuntu evidence: FUSE execution, cross-distribution library closure, settings lifecycle, system desktop-menu integration, private engine/model packs, and release signing are not verified. The embedded type-2 runtime includes statically linked third-party code; its aggregate notice is included, while public redistribution still requires final license/source compliance review.
+
+
+### Windows installer lifecycle
+
+The manual `windows-installer-lifecycle` mode pins WiX Toolset 5.0.2 and its matching Burn extension. It builds MSI and Burn setup executables from the same native payload at versions 0.1.0 and 0.1.1, installs each family on a matching x64 or ARM64 runner, verifies application launch and a representative offline CLI operation, upgrades to the higher version, uninstalls, and checks that settings and user data remain. The generated artifacts are unsigned internal packages; private engine/model packs, clean-host dependency closure, code signing, and release identity are not established by this workflow. Results must be read from the exact successful run and artifact before any matrix cells are changed.

@@ -13,12 +13,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: Build previews, verify Windows portable ZIP lifecycle, or exercise unsigned Linux package installation
+        description: Build previews or exercise a native package lifecycle
         required: true
         type: choice
         options:
           - portable-preview
           - windows-portable-lifecycle
+          - windows-installer-lifecycle
           - macos-dmg-lifecycle
           - linux-appimage-lifecycle
           - linux-deb-lifecycle
@@ -37,6 +38,89 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows-installer-lifecycle:
+    if: inputs.mode == 'windows-installer-lifecycle'
+    name: Windows MSI and EXE lifecycle (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    concurrency:
+      group: package-windows-installers-${{ github.workflow }}-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            arch: X64
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: ARM64
+    env:
+      CARGO_TERM_COLOR: always
+      BUILD_TARGET: ${{ matrix.target }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify native runner architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+      - name: Cache Cargo registry and Windows release target
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            ~/.cargo/git/db
+            target
+          key: ${{ github.event.repository.name }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-rust-toolchain-release-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ github.event.repository.name }}-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-rust-toolchain-release-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
+      - name: Install pinned WiX v5 and Burn extension
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          echo "$USERPROFILE/.dotnet/tools" >> "$GITHUB_PATH"
+      - name: Install matching WiX Burn extension
+        run: |
+          wix extension add --global WixToolset.BootstrapperApplications.wixext/5.0.2
+          wix extension list --global
+          wix --version
+      - name: Build native locked studio executable
+        run: cargo build --locked --release --target "$BUILD_TARGET"
+      - name: Build two MSI and Burn EXE versions
+        run: |
+          app_name="${GITHUB_REPOSITORY##*/}"
+          binary="target/$BUILD_TARGET/release/$app_name.exe"
+          python packaging/package.py --target "$BUILD_TARGET" --format msi --development-unsigned --package-version 0.1.0 --binary "$binary" --output-dir dist/windows/msi-v1
+          python packaging/package.py --target "$BUILD_TARGET" --format msi --development-unsigned --package-version 0.1.1 --binary "$binary" --output-dir dist/windows/msi-v2
+          python packaging/package.py --target "$BUILD_TARGET" --format exe --development-unsigned --package-version 0.1.0 --binary "$binary" --output-dir dist/windows/exe-v1
+          python packaging/package.py --target "$BUILD_TARGET" --format exe --development-unsigned --package-version 0.1.1 --binary "$binary" --output-dir dist/windows/exe-v2
+      - name: Install, launch, upgrade, and uninstall both package families
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          app_name="${{ github.event.repository.name }}"
+          python packaging/windows_installer_lifecycle.py \
+            --target "$BUILD_TARGET" \
+            --msi-v1 "dist/windows/msi-v1/$app_name-0.1.0-$BUILD_TARGET.msi" \
+            --msi-v2 "dist/windows/msi-v2/$app_name-0.1.1-$BUILD_TARGET.msi" \
+            --exe-v1 "dist/windows/exe-v1/$app_name-0.1.0-$BUILD_TARGET-setup.exe" \
+            --exe-v2 "dist/windows/exe-v2/$app_name-0.1.1-$BUILD_TARGET-setup.exe" \
+            --output dist/windows/verified --evidence "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: ${{ github.event.repository.name }}-windows-installer-lifecycle-${{ matrix.target }}
+          path: |
+            dist/windows/verified/
+            ${{ runner.temp }}/evidence/
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+
   linux-appimage-lifecycle:
     if: inputs.mode == 'linux-appimage-lifecycle'
     name: Linux AppImage lifecycle (${{ matrix.target }})

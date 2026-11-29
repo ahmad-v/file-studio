@@ -1,8 +1,9 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="File Studio" Manufacturer="Development snapshot" Version="0.1.0" UpgradeCode="efaba29e-4795-5675-8dc1-e193e42b409e" Scope="perUser">
-    <MajorUpgrade DowngradeErrorMessage="A newer version is installed." />
+  <Package Name="$(var.ProductName)" Manufacturer="$(var.Manufacturer)" Version="$(var.ProductVersion)" UpgradeCode="efaba29e-4795-5675-8dc1-e193e42b409e" Scope="perUser" InstallerVersion="500">
+    <MajorUpgrade DowngradeErrorMessage="A newer version is installed." Schedule="afterInstallInitialize" />
+    <Property Id="ARPNOREPAIR" Value="yes" Secure="yes" />
     <MediaTemplate EmbedCab="yes" />
-    <StandardDirectory Id="LocalAppDataFolder"><Directory Id="INSTALLFOLDER" Name="file-studio">
+    <StandardDirectory Id="LocalAppDataFolder"><Directory Id="INSTALLFOLDER" Name="$(var.AppFolder)">
       <Component Id="App" Guid="*"><File Id="MainExe" Source="$(var.Payload)\$(var.Executable)" KeyPath="yes" /></Component>
         <Component Id="Doc0" Guid="*"><File Source="$(var.Payload)\README.md" KeyPath="yes" /></Component>
         <Component Id="Doc1" Guid="*"><File Source="$(var.Payload)\LICENSE" KeyPath="yes" /></Component>
@@ -14,6 +15,13 @@
         <Component Id="Doc7" Guid="*"><File Source="$(var.Payload)\capabilities.json" KeyPath="yes" /></Component>
         <Component Id="Doc8" Guid="*"><File Source="$(var.Payload)\PAYLOAD_STATUS.txt" KeyPath="yes" /></Component>
     </Directory></StandardDirectory>
-    <Feature Id="Main" Title="File Studio" Level="1"><ComponentRef Id="App" /><ComponentRef Id="Doc0" /><ComponentRef Id="Doc1" /><ComponentRef Id="Doc2" /><ComponentRef Id="Doc3" /><ComponentRef Id="Doc4" /><ComponentRef Id="Doc5" /><ComponentRef Id="Doc6" /><ComponentRef Id="Doc7" /><ComponentRef Id="Doc8" /></Feature>
+    <StandardDirectory Id="ProgramMenuFolder"><Directory Id="ApplicationProgramsFolder" Name="$(var.ProductName)">
+      <Component Id="StartMenuShortcut" Guid="*">
+        <Shortcut Id="ApplicationShortcut" Name="$(var.ProductName)" Target="[#MainExe]" WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\Localwright\$(var.AppFolder)" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Directory></StandardDirectory>
+    <Feature Id="Main" Title="$(var.ProductName)" Level="1"><ComponentRef Id="App" /><ComponentRef Id="StartMenuShortcut" /><ComponentRef Id="Doc0" /><ComponentRef Id="Doc1" /><ComponentRef Id="Doc2" /><ComponentRef Id="Doc3" /><ComponentRef Id="Doc4" /><ComponentRef Id="Doc5" /><ComponentRef Id="Doc6" /><ComponentRef Id="Doc7" /><ComponentRef Id="Doc8" /></Feature>
   </Package>
 </Wix>
