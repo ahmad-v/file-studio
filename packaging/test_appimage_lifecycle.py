@@ -1,13 +1,35 @@
 import json
 import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
 
-from appimage_lifecycle import has_external_network_syscall
+from appimage_lifecycle import has_external_network_syscall, resolve_lifecycle_paths
 
 
 class AppImageLifecycleTests(unittest.TestCase):
+    def test_resolved_evidence_paths_work_from_a_different_child_directory(self):
+        import os
+        with tempfile.TemporaryDirectory() as root:
+            workspace = Path(root) / "workspace"
+            child_cwd = Path(root) / "child"
+            workspace.mkdir()
+            child_cwd.mkdir()
+            previous = Path.cwd()
+            try:
+                os.chdir(workspace)
+                output, evidence = resolve_lifecycle_paths(Path("dist/output"), Path("dist/evidence"))
+            finally:
+                os.chdir(previous)
+            self.assertTrue(output.is_absolute())
+            self.assertTrue(evidence.is_absolute())
+            output.mkdir(parents=True)
+            evidence.mkdir(parents=True)
+            trace = evidence / "help-network.trace"
+            subprocess.run([sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('ok')", str(trace)], cwd=child_cwd, check=True)
+            self.assertEqual(trace.read_text(), "ok")
+
     def test_network_trace_detects_inet_sockets_and_connects(self):
         self.assertTrue(has_external_network_syscall('socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 3'))
         self.assertTrue(has_external_network_syscall('connect(3, {sa_family=AF_INET6, sin6_port=htons(443)}, 28) = 0'))
