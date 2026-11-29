@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 import zipfile
 
-from portable_lifecycle import operation_fixture, validate_operation_result, verify_zip_members
+from portable_lifecycle import (block_application_network, operation_fixture,
+                                validate_operation_result, verify_zip_members)
 
 
 class PortableLifecycleTests(unittest.TestCase):
@@ -59,6 +62,21 @@ class PortableLifecycleTests(unittest.TestCase):
             with zipfile.ZipFile(archive) as bundle:
                 with self.assertRaises(RuntimeError):
                     verify_zip_members(bundle)
+
+    def test_firewall_fallback_uses_canonical_quoted_executable_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "studio with spaces.exe"
+            executable.write_bytes(b"fixture")
+            denied = subprocess.CompletedProcess([], 1, "", "policy denied")
+            with patch("portable_lifecycle.subprocess.run", return_value=denied) as run:
+                mechanism, errors = block_application_network(executable, "test-firewall-rule")
+
+        self.assertIsNone(mechanism)
+        self.assertEqual(len(errors), 2)
+        powershell_call, netsh_call = run.call_args_list
+        self.assertEqual(powershell_call.kwargs["env"]["LW_PORTABLE_EXECUTABLE"], str(executable.resolve()))
+        self.assertIn("Get-Item -LiteralPath", powershell_call.args[0][-1])
+        self.assertIn(f'program="{executable.resolve()}"', netsh_call.args[0])
 
 
 if __name__ == "__main__":
