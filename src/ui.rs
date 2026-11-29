@@ -632,10 +632,20 @@ impl StudioUi {
                 self.signing_key_selection = None;
             }
             Message::BrowseInputFile => {
+                let office_metadata = matches!(
+                    self.selected_operation.as_str(),
+                    "office-metadata" | "office-strip-metadata"
+                );
                 return Task::perform(
-                    async {
-                        rfd::AsyncFileDialog::new()
-                            .set_title("Select operation input file")
+                    async move {
+                        let dialog =
+                            rfd::AsyncFileDialog::new().set_title("Select operation input file");
+                        let dialog = if office_metadata {
+                            dialog.add_filter("Office Open XML", &["docx", "xlsx", "pptx"])
+                        } else {
+                            dialog
+                        };
+                        dialog
                             .pick_file()
                             .await
                             .map(|file| file.path().to_path_buf())
@@ -680,10 +690,28 @@ impl StudioUi {
                 }
             }
             Message::BrowseOutput => {
+                let office_extension = if self.selected_operation == "office-strip-metadata" {
+                    Path::new(&self.input_path)
+                        .extension()
+                        .and_then(|extension| extension.to_str())
+                        .map(str::to_ascii_lowercase)
+                        .filter(|extension| matches!(extension.as_str(), "docx" | "xlsx" | "pptx"))
+                } else {
+                    None
+                };
                 return Task::perform(
-                    async {
-                        rfd::AsyncFileDialog::new()
-                            .set_title("Choose a new output file")
+                    async move {
+                        let dialog =
+                            rfd::AsyncFileDialog::new().set_title("Choose a new output file");
+                        let dialog = if let Some(extension) = office_extension {
+                            dialog.add_filter(
+                                "Matching Office Open XML package",
+                                &[extension.as_str()],
+                            )
+                        } else {
+                            dialog
+                        };
+                        dialog
                             .save_file()
                             .await
                             .map(|file| file.path().to_path_buf())
