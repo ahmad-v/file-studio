@@ -7,6 +7,31 @@ import subprocess
 import sys
 
 from package import CFG, R, build, linux_tree, rpm_version_release
+from rpm_lifecycle import verify_checksum_manifest
+
+
+class RpmLifecycleChecksumTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("sha256sum"), "sha256sum is not installed")
+    def test_checksum_manifest_is_verified_from_its_package_directory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary) / "rpm"
+            directory.mkdir()
+            package = directory / "studio.rpm"
+            package.write_bytes(b"verified package fixture")
+            import hashlib
+
+            digest = hashlib.sha256(package.read_bytes()).hexdigest()
+            (directory / "SHA256SUMS").write_text(
+                f"{digest}  {package.name}\n", encoding="utf-8"
+            )
+            output = Path(temporary) / "sha256.log"
+            verify_checksum_manifest(directory, output)
+            self.assertIn("studio.rpm: OK", output.read_text(encoding="utf-8"))
+
+            package.write_bytes(b"tampered package fixture")
+            with self.assertRaises(RuntimeError):
+                verify_checksum_manifest(directory, output)
+            self.assertIn("FAILED", output.read_text(encoding="utf-8"))
 
 
 class LinuxPackageStagingTests(unittest.TestCase):

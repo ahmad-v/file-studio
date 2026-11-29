@@ -36,6 +36,12 @@ def run(args, *, env=None, cwd=None, output=None, check=True):
     return result
 
 
+def verify_checksum_manifest(directory: Path, output_log: Path) -> None:
+    """Verify a package manifest relative to the package output directory."""
+    with output_log.open("w", encoding="utf-8") as output:
+        run(["sha256sum", "-c", "SHA256SUMS"], cwd=directory, output=output)
+
+
 def verify_operation(binary: Path, evidence: Path, env: dict[str, str]) -> Path:
     fixture_dir = evidence / "fixture"
     fixture_dir.mkdir()
@@ -216,8 +222,9 @@ def main() -> int:
             encoding="utf-8",
         )
         for directory in (args.output / "v1", args.output / "v2"):
-            sums = directory / "SHA256SUMS"
-            run(["sha256sum", "-c", sums], cwd=directory, output=(args.evidence / f"{directory.name}-sha256.txt").open("w", encoding="utf-8"))
+            verify_checksum_manifest(
+                directory, args.evidence / f"{directory.name}-sha256.txt"
+            )
     except Exception as error:
         print(f"RPM lifecycle failed: {error}", file=sys.stderr)
         raise
