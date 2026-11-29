@@ -168,7 +168,11 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
                 || opened.len() != entry.bytes
                 || opened.modified().ok() != entry.modified
                 || file_metadata_fields(&opened)
-                    != (entry.modified_unix_seconds, entry.modified_nanoseconds, entry.unix_mode)
+                    != (
+                        entry.modified_unix_seconds,
+                        entry.modified_nanoseconds,
+                        entry.unix_mode,
+                    )
                 || !same_file_identity(&path, &source)?
             {
                 return Err(Error::input("Source file changed before backup"));
@@ -202,7 +206,11 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
                 || path_after.len() != entry.bytes
                 || path_after.modified().ok() != entry.modified
                 || file_metadata_fields(&path_after)
-                    != (entry.modified_unix_seconds, entry.modified_nanoseconds, entry.unix_mode)
+                    != (
+                        entry.modified_unix_seconds,
+                        entry.modified_nanoseconds,
+                        entry.unix_mode,
+                    )
                 || !same_file_identity(&path, &source)?
             {
                 return Err(Error::input("Source file changed during backup"));
