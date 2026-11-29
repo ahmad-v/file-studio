@@ -61,6 +61,13 @@ def rpm_version_release(value):
     version, separator, prerelease = value.partition('~')
     return version, (f'1.{prerelease.replace("~", ".")}' if separator else '1')
 
+def macos_bundle_versions(value):
+    """Convert the package's prerelease-aware SemVer into Apple bundle version keys."""
+    short = value.partition('~')[0]
+    if not re.fullmatch(r'\d+(?:\.\d+){0,2}', short):
+        raise SystemExit(f'Package version cannot be represented in Info.plist: {value}')
+    return short, short
+
 def build(fmt,target,binpath,out,version,development_unsigned=False):
     n,title,ver=CFG['name'],CFG['title'],version;arm=target.startswith('aarch64');stem=f'{n}-{ver}-{target}'
     with tempfile.TemporaryDirectory(prefix='studio-package-') as tmp:
@@ -110,7 +117,8 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
             shutil.copy2(rpms[0],out/rpms[0].name)
         elif fmt=='dmg':
             app=t/(title+'.app');mac=app/'Contents/MacOS';mac.mkdir(parents=True);shutil.copy2(binpath,mac/n);resources=app/'Contents/Resources';payload(resources,binpath,development_unsigned);(resources/binpath.name).unlink()
-            with (app/'Contents/Info.plist').open('wb') as f:plistlib.dump({'CFBundleIdentifier':CFG['app_id'],'CFBundleName':title,'CFBundleExecutable':n,'CFBundlePackageType':'APPL','CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True},f)
+            bundle_version, short_version = macos_bundle_versions(ver)
+            with (app/'Contents/Info.plist').open('wb') as f:plistlib.dump({'CFBundleIdentifier':CFG['app_id'],'CFBundleName':title,'CFBundleExecutable':n,'CFBundlePackageType':'APPL','CFBundleInfoDictionaryVersion':'6.0','CFBundleVersion':bundle_version,'CFBundleShortVersionString':short_version,'LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True},f)
             call(need('codesign'),'--force','--sign','-',app);call('codesign','--verify','--strict',app)
             image=t/'image';image.mkdir();shutil.move(app,image/app.name);(image/'Applications').symlink_to('/Applications');call(need('hdiutil'),'create','-volname',title,'-srcfolder',image,'-format','UDZO',out/(stem+'.dmg'))
         elif fmt=='msi':
