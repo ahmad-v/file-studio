@@ -696,6 +696,18 @@ impl StudioUi {
                 }
             }
             Message::BrowseOutput => {
+                if self.selected_operation == "par2-create" {
+                    return Task::perform(
+                        async {
+                            rfd::AsyncFileDialog::new()
+                                .set_title("Choose an existing PAR2 output folder")
+                                .pick_folder()
+                                .await
+                                .map(|folder| folder.path().to_path_buf())
+                        },
+                        Message::OutputPicked,
+                    );
+                }
                 let selected_extension = if self.selected_operation == "office-strip-metadata" {
                     Path::new(&self.input_path)
                         .extension()
@@ -1774,6 +1786,16 @@ impl StudioUi {
         } else {
             "See operation description"
         };
+        let output_label = if self.selected_operation == "par2-create" {
+            "Existing recovery-set output folder"
+        } else {
+            "New output path (if required)"
+        };
+        let output_browse_label = if self.selected_operation == "par2-create" {
+            "Folder…"
+        } else {
+            "Save as…"
+        };
         scrollable(
             column![
                 text("Processing operations").size(22),
@@ -1797,12 +1819,12 @@ impl StudioUi {
                 ]
                 .spacing(8)
                 .wrap(),
-                text("New output path (if required)"),
+                text(output_label),
                 row![
                     text_input("Output path", &self.output_path)
                         .on_input(Message::Output)
                         .width(Length::Fill),
-                    button("Save as…").on_press(Message::BrowseOutput),
+                    button(output_browse_label).on_press(Message::BrowseOutput),
                 ]
                 .spacing(8)
                 .wrap(),

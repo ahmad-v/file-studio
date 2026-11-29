@@ -14,7 +14,7 @@ use parmesan::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashSet},
     fs::{self, File},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -32,11 +32,30 @@ const MAX_RECOVERED_BYTES: u64 = 512 * 1024 * 1024;
 const MAX_CREATE_MEMORY: usize = 256 * 1024 * 1024;
 const COPY_BUFFER_BYTES: usize = 1024 * 1024;
 
-/// Create a PAR2 recovery set for one regular file.
-///
-/// `output_dir` is an existing output directory. Existing recovery files are
-/// rejected by the underlying engine. The parameter is an integer recovery
-/// percentage in the range 1–50; an empty parameter selects 10 percent.
+/// Create a PAR2 recovery set from either a regular file or a flat directory.
+/// Directories may contain regular files only; subdirectories, symlinks and
+/// special files are rejected so the stored member names remain unambiguous.
+pub fn create_for_input(
+    input: &Path,
+    output_dir: &Path,
+    parameter: &str,
+    job: &Job,
+) -> Result<Value> {
+    job.check()?;
+    let metadata = fs::symlink_metadata(input)?;
+    if metadata.file_type().is_symlink() {
+        return Err(Error::input(
+            "Choose a regular file or non-symlink directory",
+        ));
+    }
+    if metadata.is_dir() {
+        create_for_directory(input, output_dir, parameter, job)
+    } else {
+        create_for_file(input, output_dir, parameter, job)
+    }
+}
+
+/// Create an interoperable PAR2 recovery set for one regular file.
 pub fn create_for_file(
     input: &Path,
     output_dir: &Path,
@@ -49,15 +68,119 @@ pub fn create_for_file(
         return Err(Error::input("Choose one regular, non-symlink source file"));
     }
     let recovery_percent = parse_recovery_percent(parameter)?;
-    let output_metadata = fs::symlink_metadata(output_dir)
-        .map_err(|error| Error::input(format!("Choose an existing output directory: {error}")))?;
-    if !output_metadata.is_dir() || output_metadata.file_type().is_symlink() {
+    validate_output_directory(output_dir)?;
+    if metadata.len() > MAX_PAR2_SET_BYTES {
+        return Err(Error::new(
+            ErrorKind::Limit,
+            "PAR2 input exceeds the 512 MiB limit",
+        ));
+    }
+    create_set(vec![input.to_path_buf()], output_dir, recovery_percent, job)
+}
+
+/// Create one PAR2 set for the regular files directly inside a directory.
+/// Nested directories are rejected; PAR2 names are basenames and flattening a
+/// nested tree could otherwise create ambiguous members or restore paths.
+pub fn create_for_directory(
+    input_dir: &Path,
+    output_dir: &Path,
+    parameter: &str,
+    job: &Job,
+) -> Result<Value> {
+    job.check()?;
+    validate_directory(input_dir, "Choose a non-symlink directory of regular files")?;
+    validate_output_directory(output_dir)?;
+    let root = fs::canonicalize(input_dir)?;
+    let output = fs::canonicalize(output_dir)?;
+    if output.starts_with(&root) || root.starts_with(&output) {
         return Err(Error::input(
-            "Choose an existing, non-symlink output directory",
+            "Choose a PAR2 output directory outside the selected source directory",
         ));
     }
 
-    let request = CreateRequest::from_paths([input])
+    let mut entries = fs::read_dir(&root)?.collect::<std::io::Result<Vec<_>>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+    let mut paths = Vec::new();
+    let mut names = HashSet::new();
+    let mut total_bytes = 0u64;
+    for entry in entries {
+        job.check()?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        if metadata.file_type().is_symlink() {
+            return Err(Error::input(
+                "PAR2 source directory contains a symbolic link",
+            ));
+        }
+        if metadata.is_dir() {
+            return Err(Error::input(
+                "PAR2 directory creation accepts direct files only; nested directories are not included",
+            ));
+        }
+        if !metadata.is_file() {
+            return Err(Error::input(
+                "PAR2 source directory contains a special file",
+            ));
+        }
+        let filename = entry.file_name();
+        let filename = filename
+            .to_str()
+            .ok_or_else(|| Error::input("PAR2 source filenames must be Unicode"))?;
+        super::portable_relative(Path::new(filename))?;
+        if !names.insert(filename.to_lowercase()) {
+            return Err(Error::input(
+                "PAR2 source filenames collide without regard to case",
+            ));
+        }
+        total_bytes = total_bytes
+            .checked_add(metadata.len())
+            .filter(|bytes| *bytes <= MAX_PAR2_SET_BYTES)
+            .ok_or_else(|| Error::new(ErrorKind::Limit, "PAR2 input exceeds the 512 MiB limit"))?;
+        paths.push(path);
+        if paths.len() > MAX_PAR2_SET_FILES {
+            return Err(Error::new(
+                ErrorKind::Limit,
+                "PAR2 source directory exceeds the 256-file limit",
+            ));
+        }
+    }
+    if paths.is_empty() {
+        return Err(Error::input(
+            "PAR2 source directory contains no regular files",
+        ));
+    }
+    let recovery_percent = parse_recovery_percent(parameter)?;
+    create_set(paths, output_dir, recovery_percent, job)
+}
+
+fn create_set(
+    paths: Vec<PathBuf>,
+    output_dir: &Path,
+    recovery_percent: u8,
+    job: &Job,
+) -> Result<Value> {
+    if paths.is_empty() || paths.len() > MAX_PAR2_SET_FILES {
+        return Err(Error::new(
+            ErrorKind::Limit,
+            "PAR2 sets support from 1 to 256 regular files",
+        ));
+    }
+    validate_output_directory(output_dir)?;
+    let mut input_bytes = 0u64;
+    for path in &paths {
+        let metadata = fs::symlink_metadata(path)?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() {
+            return Err(Error::input(
+                "PAR2 inputs must be regular, non-symlink files",
+            ));
+        }
+        input_bytes = input_bytes
+            .checked_add(metadata.len())
+            .filter(|bytes| *bytes <= MAX_PAR2_SET_BYTES)
+            .ok_or_else(|| Error::new(ErrorKind::Limit, "PAR2 input exceeds the 512 MiB limit"))?;
+    }
+    let input_files = paths.len();
+    let request = CreateRequest::from_paths(paths)
         .output_dir(output_dir)
         .recovery(Recovery::Percentage(recovery_percent))
         .memory_limit(MAX_CREATE_MEMORY)
@@ -117,10 +240,23 @@ pub fn create_for_file(
         "slice_size_bytes": report.geometry.slice_size,
         "input_slices": report.geometry.input_slices,
         "recovery_blocks": report.geometry.recovery_blocks,
+        "input_files": input_files,
+        "input_bytes": input_bytes,
         "index": report.index_path,
         "volumes": report.volume_paths,
         "memory_budget_bytes": MAX_CREATE_MEMORY,
     }))
+}
+
+fn validate_output_directory(output_dir: &Path) -> Result<()> {
+    let output_metadata = fs::symlink_metadata(output_dir)
+        .map_err(|error| Error::input(format!("Choose an existing output directory: {error}")))?;
+    if !output_metadata.is_dir() || output_metadata.file_type().is_symlink() {
+        return Err(Error::input(
+            "Choose an existing, non-symlink output directory",
+        ));
+    }
+    Ok(())
 }
 
 /// Verify a PAR2 set against a directory without writing any files.
@@ -220,6 +356,21 @@ pub fn recover_to_new_directory(
             fs::create_dir_all(parent)?;
         }
     }
+
+    // Repair engines usually emit only files that needed reconstruction. A
+    // recovery destination is a complete restored set, so first stage copies
+    // of every source member that verification marked intact. The complete
+    // staging tree is verified again below to catch source races or bad repair
+    // output before anything is published.
+    for file in &report.files {
+        job.check()?;
+        if matches!(file.status, FileStatus::Ok) {
+            let source = safe_recovery_path(source_dir, &file.name)?;
+            let target = safe_recovery_path(stage.path(), &file.name)?;
+            copy_new_file(&source, &target, job)?;
+        }
+    }
+
     let plan = repair::repair(
         &set,
         &report,
@@ -232,6 +383,17 @@ pub fn recover_to_new_directory(
     .map_err(|error| Error::engine(format!("PAR2 recovery failed: {error}")))?;
     job.check()?;
 
+    let staged_report = verify::verify_with_progress(&set, stage.path(), |progress| {
+        job.progress(progress.slices_done as u64, progress.total_slices as u64);
+    })
+    .map_err(|error| Error::engine(format!("Could not verify staged PAR2 recovery: {error}")))?;
+    job.check()?;
+    if !staged_report.is_ok() {
+        return Err(Error::engine(
+            "PAR2 recovery staging did not produce a complete verified set",
+        ));
+    }
+
     // Atomic create_dir rejects an existing path, including a dangling symlink.
     fs::create_dir(destination).map_err(|error| {
         Error::input(format!(
@@ -240,10 +402,10 @@ pub fn recover_to_new_directory(
     })?;
     let mut published = Vec::new();
     let publish_result = (|| -> Result<()> {
-        for repaired in &plan.repaired_files {
+        for entry in &set.files {
             job.check()?;
-            let source = safe_recovery_path(stage.path(), &repaired.name)?;
-            let target = safe_recovery_path(destination, &repaired.name)?;
+            let source = safe_recovery_path(stage.path(), &entry.name)?;
+            let target = safe_recovery_path(destination, &entry.name)?;
             copy_new_file(&source, &target, job)?;
             published.push(target);
         }
@@ -260,8 +422,7 @@ pub fn recover_to_new_directory(
         }
         remove_empty_recovery_directories(
             destination,
-            &plan
-                .repaired_files
+            &set.files
                 .iter()
                 .map(|file| file.name.clone())
                 .collect::<Vec<_>>(),
@@ -269,15 +430,26 @@ pub fn recover_to_new_directory(
         return Err(error);
     }
 
+    let repaired_by_name = plan
+        .repaired_files
+        .iter()
+        .map(|file| (file.name.as_str(), file))
+        .collect::<std::collections::HashMap<_, _>>();
+
     Ok(json!({
         "schema_version": 1,
         "status": "recovered",
-        "files": plan.repaired_files.iter().map(|file| json!({
-            "name": file.name,
-            "bytes": fs::metadata(destination.join(&file.name)).map(|m| m.len()).unwrap_or(0),
-            "slices_repaired": file.slices_repaired,
-            "verified": file.verified,
-        })).collect::<Vec<_>>(),
+        "files": set.files.iter().map(|file| {
+            let repaired = repaired_by_name.get(file.name.as_str());
+            json!({
+                "name": file.name,
+                "bytes": file.length,
+                "slices_repaired": repaired.map(|entry| entry.slices_repaired).unwrap_or(0),
+                "verified": true,
+                "source_status": if repaired.is_some() { "recovered" } else { "copied_verified" },
+            })
+        })
+        .collect::<Vec<_>>(),
         "destination": destination,
         "warning": "PAR2 verifies repaired blocks against the recovery-set checksums. The recovery set does not authenticate who created it.",
     }))
@@ -667,6 +839,171 @@ mod tests {
         assert_eq!(fs::read(destination.join("sample.bin")).unwrap(), original);
         assert_ne!(fs::read(&source).unwrap(), original);
         assert!(recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).is_err());
+    }
+
+    #[test]
+    fn flat_directory_set_recovers_multiple_damaged_and_missing_files() {
+        let root = tempfile::tempdir().unwrap();
+        let source_dir = root.path().join("source");
+        let set_dir = root.path().join("parity");
+        fs::create_dir(&source_dir).unwrap();
+        fs::create_dir(&set_dir).unwrap();
+        let originals = ["alpha.bin", "beta.bin", "gamma.bin"]
+            .into_iter()
+            .enumerate()
+            .map(|(seed, name)| {
+                let bytes = (0usize..512 * 1024)
+                    .map(|index| ((index.wrapping_mul(37) + seed * 19) % 251) as u8)
+                    .collect::<Vec<_>>();
+                fs::write(source_dir.join(name), &bytes).unwrap();
+                (name, bytes)
+            })
+            .collect::<Vec<_>>();
+
+        let created = create_for_input(&source_dir, &set_dir, "50", &Job::new()).unwrap();
+        assert_eq!(created["input_files"], 3);
+        let index = PathBuf::from(created["index"].as_str().unwrap());
+        assert!(
+            verify_set(&index, &source_dir, &Job::new()).unwrap()["valid"]
+                .as_bool()
+                .unwrap()
+        );
+        let index_before_collision = fs::read(&index).unwrap();
+        assert!(create_for_input(&source_dir, &set_dir, "50", &Job::new()).is_err());
+        assert_eq!(fs::read(&index).unwrap(), index_before_collision);
+        #[cfg(target_os = "linux")]
+        {
+            // par2cmdline resolves member files beside the index by default.
+            // Keep the test's separate source and recovery directories, but
+            // make a disposable interoperable layout for the independent CLI.
+            let interoperability_dir = root.path().join("par2cmdline-check");
+            fs::create_dir(&interoperability_dir).unwrap();
+            for (name, bytes) in &originals {
+                fs::write(interoperability_dir.join(name), bytes).unwrap();
+            }
+            for entry in fs::read_dir(&set_dir).unwrap() {
+                let entry = entry.unwrap();
+                let path = entry.path();
+                if path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .is_some_and(|extension| extension.eq_ignore_ascii_case("par2"))
+                {
+                    fs::copy(&path, interoperability_dir.join(entry.file_name())).unwrap();
+                }
+            }
+            let interoperability_index = interoperability_dir.join(index.file_name().unwrap());
+            let external = Command::new("par2")
+                .current_dir(&interoperability_dir)
+                .arg("verify")
+                .arg(interoperability_index.file_name().unwrap())
+                .output()
+                .expect("Linux CI installs par2cmdline for interoperability tests");
+            assert!(
+                external.status.success(),
+                "par2cmdline rejected a multi-file Rust set: stdout={}, stderr={}",
+                String::from_utf8_lossy(&external.stdout),
+                String::from_utf8_lossy(&external.stderr),
+            );
+        }
+
+        let beta_path = source_dir.join("beta.bin");
+        let mut damaged = OpenOptions::new().write(true).open(&beta_path).unwrap();
+        damaged.seek(SeekFrom::Start(8192)).unwrap();
+        damaged.write_all(b"deliberate damage").unwrap();
+        drop(damaged);
+        fs::remove_file(source_dir.join("gamma.bin")).unwrap();
+        let verification = verify_set(&index, &source_dir, &Job::new()).unwrap();
+        assert!(!verification["valid"].as_bool().unwrap());
+        assert!(verification["repairable"].as_bool().unwrap());
+
+        let destination = root.path().join("restored");
+        let recovered =
+            recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).unwrap();
+        assert_eq!(recovered["status"], "recovered");
+        let restored_members = recovered["files"].as_array().unwrap();
+        assert_eq!(restored_members.len(), originals.len());
+        assert!(restored_members.iter().any(|file| {
+            file["name"] == "alpha.bin" && file["source_status"] == "copied_verified"
+        }));
+        assert!(restored_members
+            .iter()
+            .any(|file| { file["name"] == "beta.bin" && file["source_status"] == "recovered" }));
+        assert!(restored_members
+            .iter()
+            .any(|file| { file["name"] == "gamma.bin" && file["source_status"] == "recovered" }));
+        for (name, bytes) in &originals {
+            assert_eq!(
+                fs::read(destination.join(name)).unwrap().as_slice(),
+                bytes.as_slice()
+            );
+        }
+        assert!(
+            verify_set(&index, &destination, &Job::new()).unwrap()["valid"]
+                .as_bool()
+                .unwrap()
+        );
+        let damaged_source_beta = fs::read(beta_path).unwrap();
+        assert_ne!(damaged_source_beta.as_slice(), originals[1].1.as_slice());
+        assert!(!source_dir.join("gamma.bin").exists());
+        assert!(recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).is_err());
+    }
+
+    #[test]
+    fn insufficient_recovery_leaves_sources_and_destination_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let source_dir = root.path().join("source");
+        let set_dir = root.path().join("parity");
+        fs::create_dir(&source_dir).unwrap();
+        fs::create_dir(&set_dir).unwrap();
+        let original = (0usize..256 * 1024)
+            .map(|index| (index.wrapping_mul(53) % 251) as u8)
+            .collect::<Vec<_>>();
+        fs::write(source_dir.join("sample.bin"), &original).unwrap();
+        let created =
+            create_for_file(&source_dir.join("sample.bin"), &set_dir, "1", &Job::new()).unwrap();
+        let index = PathBuf::from(created["index"].as_str().unwrap());
+        fs::remove_file(source_dir.join("sample.bin")).unwrap();
+
+        let destination = root.path().join("must-not-be-created");
+        assert!(recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).is_err());
+        assert!(!destination.exists());
+        assert!(!source_dir.join("sample.bin").exists());
+        assert!(!root
+            .path()
+            .read_dir()
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".file-studio-par2-")));
+    }
+
+    #[test]
+    fn directory_creation_rejects_nested_dirs_symlinks_and_output_overlap() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let parity = root.path().join("parity");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&parity).unwrap();
+        fs::write(source.join("regular.bin"), b"payload").unwrap();
+
+        fs::create_dir(source.join("nested")).unwrap();
+        assert!(create_for_directory(&source, &parity, "10", &Job::new()).is_err());
+        assert!(fs::read_dir(&parity).unwrap().next().is_none());
+        fs::remove_dir(source.join("nested")).unwrap();
+        assert!(create_for_directory(&source, &source, "10", &Job::new()).is_err());
+        let cancelled = Job::new();
+        cancelled.cancel();
+        assert!(create_for_directory(&source, &parity, "10", &cancelled).is_err());
+        assert!(fs::read_dir(&parity).unwrap().next().is_none());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.path().join("outside"), source.join("link")).unwrap();
+            assert!(create_for_directory(&source, &parity, "10", &Job::new()).is_err());
+        }
     }
 
     /// Exercise both interoperability directions against the independent

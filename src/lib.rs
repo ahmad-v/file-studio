@@ -62,9 +62,9 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "signature-export-public", label: "Export signing public key", hint: "Input an Ed25519 private key and choose a new OpenSSH .pub output. Enter its passphrase if the key is protected. Compare the SHA-256 fingerprint through a trusted channel." },
     Operation { id: "signature-create", label: "Sign file", hint: "Create an interoperable OpenSSH SSHSIG detached signature in the file-studio namespace for a regular file up to 4 GiB. Select the private-key file using the additional key-path field and enter its passphrase in the secure field." },
     Operation { id: "signature-verify", label: "Verify file signature", hint: r#"Input the original file. Parameter JSON: {"signature_path":"file.sig","trusted_public_key_path":"trusted.pub"}. Also accepts legacy File Studio JSON v1 signatures. The trusted public key is optional; without it, verification does not establish signer identity."# },
-    Operation { id: "par2-create", label: "Create PAR2 recovery set", hint: "Input one regular file, choose an existing output directory, and optionally set recovery redundancy from 1–50% (default 10%). The Rust PAR2 engine creates interoperable recovery volumes; checksums provide corruption detection, not signer authenticity." },
+    Operation { id: "par2-create", label: "Create PAR2 recovery set", hint: "Input one regular file or a flat directory containing regular files, choose an existing output directory outside the selected directory, and optionally set recovery redundancy from 1–50% (default 10%). Directory mode includes direct child files only and rejects subdirectories, links and special files. The Rust PAR2 engine creates interoperable recovery volumes; checksums provide corruption detection, not signer authenticity." },
     Operation { id: "par2-verify", label: "Verify PAR2 recovery set", hint: "Input a .par2 index and enter the directory containing the original files in the output path. Verification is read-only. The underlying recovery engine is not interruptible during verification; cancellation is checked before and after." },
-    Operation { id: "par2-recover", label: "Recover files with PAR2", hint: "Input a .par2 index, enter the source directory as the parameter, and choose a new destination directory. Originals are read-only and never overwritten. The engine is not interruptible during repair; cancellation is checked before repair and during safe output publication." },
+    Operation { id: "par2-recover", label: "Recover files with PAR2", hint: "Input a .par2 index, enter the source directory as the parameter, and choose a new destination directory. The new destination contains the complete verified set: intact files are copied, while damaged or missing files are reconstructed. Originals are read-only and never overwritten. The engine is not interruptible during repair; cancellation is checked before repair and during safe output publication." },
     Operation { id: "manifest-create", label: "Create checksum manifest", hint: "Create a versioned SHA-256 manifest for regular files below a directory. Choose a new .json output." },
     Operation { id: "manifest-verify", label: "Verify checksum manifest", hint: "Input a manifest JSON and enter its directory root as the parameter. Reports missing, changed and matching files without writing to them." },
     Operation { id: "backup-create", label: "Create versioned directory backup", hint: "Input a directory and choose a new .fsbackup archive. Includes regular files and empty directories; symlinks and special files are rejected. Per-file SHA-256 integrity manifest; version 2 records file modification times and Unix rwx bits." },
@@ -1309,7 +1309,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         });
     }
     if r.operation == "par2-create" {
-        let report = par2::create_for_file(&r.input, &r.output, &r.parameter, &j)?;
+        let report = par2::create_for_input(&r.input, &r.output, &r.parameter, &j)?;
         return Ok(Outcome {
             preview: serde_json::to_string_pretty(&report)?,
             written: Some(r.output),
