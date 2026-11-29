@@ -10,12 +10,33 @@ from pathlib import Path
 import plistlib
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import wave
 
 from package import CFG, check_binary, macos_bundle_versions
 from portable_lifecycle import operation_fixture, validate_operation_result
+
+NETWORK_DENY_PROFILE = "(version 1) (allow default) (deny network*)"
+
+
+def sandboxed_command(command: list[str]) -> list[str]:
+    sandbox = shutil.which("sandbox-exec")
+    if sandbox is None:
+        raise RuntimeError("macOS sandbox-exec is required to verify offline operation")
+    return [sandbox, "-p", NETWORK_DENY_PROFILE, *command]
+
+
+def verify_network_denial_probe(result: subprocess.CompletedProcess[str]) -> None:
+    diagnostic = f"{result.stdout}\n{result.stderr}".lower()
+    if result.returncode == 0 or not any(
+        marker in diagnostic for marker in ("operation not permitted", "network-outbound", "network-inbound")
+    ):
+        raise RuntimeError(
+            "macOS sandbox did not demonstrate network denial for the numeric-IP probe; "
+            f"exit={result.returncode}, output={diagnostic[-1000:]}"
+        )
 
 
 def call(args: list[str], *, env: dict[str, str], timeout: int = 90) -> subprocess.CompletedProcess[str]:
@@ -127,7 +148,21 @@ def main() -> int:
         fixture_dir.mkdir()
         source, command, output = operation_fixture(CFG["name"], fixture_dir)
         original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-        cli = call([str(executable), *command], env=env, timeout=120)
+        probe = subprocess.run(
+            sandboxed_command([
+                sys.executable,
+                "-c",
+                "import socket; s=socket.socket(); s.settimeout(3); s.connect(('203.0.113.1',443))",
+            ]),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=10,
+        )
+        verify_network_denial_probe(probe)
+        cli = call(sandboxed_command([str(executable), *command]), env=env, timeout=120)
         validate_operation_result(CFG["name"], cli.stdout, output)
         if hashlib.sha256(source.read_bytes()).hexdigest() != original_hash:
             raise RuntimeError("representative operation modified its source file")
@@ -179,12 +214,17 @@ def main() -> int:
             "same_payload_replacement": "passed; not an installer upgrade",
             "uninstall": "passed (isolated application bundle removed)",
             "user_data_preservation": "passed for independent sentinel; application settings persistence not exercised",
-            "offline_operation": "not verified; no network-denial mechanism was applied",
+            "offline_operation": "passed (representative CLI operation and numeric-IP denial probe under macOS sandbox-exec network-deny profile)",
             "private_engines_and_models": "not included in baseline package",
             "signing": "ad hoc signature verified; Developer ID signing and notarization not performed",
             "icon": "not present in current package configuration",
+            "network_isolation": {
+                "mechanism": "sandbox-exec per-process profile: (allow default) (deny network*)",
+                "denial_probe": "numeric-IP connect attempt failed with an explicit sandbox network denial",
+                "application_operation": "representative CLI operation succeeded under the same profile",
+            },
             "limitations": ["Hosted runner verification only; not a physical user device.",
-                            "No Developer ID signing, notarization, Gatekeeper acceptance, settings persistence, or network isolation test."],
+                            "No Developer ID signing, notarization, Gatekeeper acceptance, or application settings persistence test."],
         }
         (args.evidence / "lifecycle.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         (args.evidence / "THIRD_PARTY_NOTICES.md").write_text(notice_text, encoding="utf-8")

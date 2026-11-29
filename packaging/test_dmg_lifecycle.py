@@ -1,8 +1,13 @@
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 
-from dmg_lifecycle import collect_bundle_evidence, validate_info_plist
+from dmg_lifecycle import (
+    collect_bundle_evidence,
+    validate_info_plist,
+    verify_network_denial_probe,
+)
 from package import CFG, macos_bundle_versions
 
 
@@ -71,6 +76,19 @@ class DmgLifecycleTests(unittest.TestCase):
                 "CFBundleVersion": "1",
                 "CFBundleShortVersionString": "0.1.0",
             })
+
+    def test_network_probe_requires_explicit_sandbox_denial(self):
+        verify_network_denial_probe(
+            subprocess.CompletedProcess([], 1, "", "Operation not permitted")
+        )
+        with self.assertRaisesRegex(RuntimeError, "did not demonstrate network denial"):
+            verify_network_denial_probe(
+                subprocess.CompletedProcess([], 1, "", "Network is unreachable")
+            )
+        with self.assertRaisesRegex(RuntimeError, "did not demonstrate network denial"):
+            verify_network_denial_probe(
+                subprocess.CompletedProcess([], 0, "connected", "")
+            )
 
 
 if __name__ == "__main__":
