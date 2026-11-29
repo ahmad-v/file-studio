@@ -70,7 +70,9 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
             control.chmod(0o755)
             maintainer=CFG.get('maintainer') or ('Localwright Development Team <packages@localwright.invalid>' if development_unsigned else None)
             if not maintainer:raise SystemExit('Maintainer is not approved')
-            (control/'control').write_text(f'Package: {n}\nVersion: {ver}\nArchitecture: {"arm64" if arm else "amd64"}\nMaintainer: {maintainer}\nSection: utils\nPriority: optional\nDepends: libc6, libgcc-s1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1\nDescription: {title} experimental development package\n')
+            dependencies=['libc6','libgcc-s1','libxkbcommon0','libwayland-client0','libx11-6','libfontconfig1']
+            if n=='speech-studio':dependencies.append('libasound2')
+            (control/'control').write_text(f'Package: {n}\nVersion: {ver}\nArchitecture: {"arm64" if arm else "amd64"}\nMaintainer: {maintainer}\nSection: utils\nPriority: optional\nDepends: {", ".join(dependencies)}\nDescription: {title} experimental development package\n')
             (control/'control').chmod(0o644)
             call(need('dpkg-deb'),'--root-owner-group','--build',root,out/(stem+'.deb'))
         elif fmt=='rpm':

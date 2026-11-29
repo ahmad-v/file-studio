@@ -38,6 +38,9 @@ class LinuxPackageStagingTests(unittest.TestCase):
             package = next(output.glob("*.deb"))
             self.assertEqual(subprocess.check_output(["dpkg-deb", "-f", package, "Architecture"], text=True).strip(), "amd64")
             self.assertEqual(subprocess.check_output(["dpkg-deb", "-f", package, "Version"], text=True).strip(), "0.1.0~alpha1")
+            dependencies = subprocess.check_output(["dpkg-deb", "-f", package, "Depends"], text=True)
+            if CFG["name"] == "speech-studio":
+                self.assertIn("libasound2", dependencies)
             members = subprocess.check_output(["dpkg-deb", "-c", package], text=True)
             self.assertIn(f"usr/share/doc/{CFG['name']}/THIRD_PARTY_NOTICES.md", members)
             extracted = root / "extracted"
