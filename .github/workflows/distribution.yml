@@ -25,9 +25,20 @@ on:
           - linux-appimage-lifecycle
           - linux-deb-lifecycle
           - linux-rpm-lifecycle
+          - collect-package-evidence
         default: portable-preview
+      package_family:
+        description: Artifact family to summarize when collecting package evidence
+        required: false
+        type: choice
+        options: [windows-installer-lifecycle, flatpak-lifecycle]
+      source_run_id:
+        description: Completed Distribution preview run ID in this repository
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: read
 
 defaults:
@@ -39,6 +50,59 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  collect-package-evidence:
+    if: inputs.mode == 'collect-package-evidence'
+    name: Collect package lifecycle evidence
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ inputs.source_run_id }}
+          pattern: ${{ github.event.repository.name }}-${{ inputs.package_family }}-*
+          path: lifecycle-artifacts
+      - name: Verify and print lifecycle evidence
+        env:
+          PACKAGE_FAMILY: ${{ inputs.package_family }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          root = Path("lifecycle-artifacts")
+          documents = [(path, json.loads(path.read_text(encoding="utf-8")))
+                       for path in sorted(root.rglob("lifecycle.json"))]
+          if os.environ["PACKAGE_FAMILY"] == "windows-installer-lifecycle":
+              expected = {"x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"}
+          elif os.environ["PACKAGE_FAMILY"] == "flatpak-lifecycle":
+              expected = {"x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"}
+          else:
+              raise SystemExit("unsupported package family")
+          found = {document.get("target") for _, document in documents}
+          if len(documents) != 2 or found != expected:
+              raise SystemExit(f"expected records for {sorted(expected)}, found {sorted(found)}")
+
+          summary = ["# Package lifecycle evidence", "", f"Source run: `{os.environ['SOURCE_RUN_ID']}`",
+                     f"Artifact family: `{os.environ['PACKAGE_FAMILY']}`", "", "## Architecture records", ""]
+          for path, document in documents:
+              print(f"===== {document['target']} :: {path} =====")
+              print(json.dumps(document, indent=2, sort_keys=True))
+              summary.extend([f"### {document['target']}", "", f"Result: {document.get('result', 'unknown')}", ""])
+          for path in sorted(root.rglob("package-sizes.json")):
+              contents = path.read_text(encoding="utf-8")
+              print(f"===== {path} =====\n{contents}")
+              summary.extend([f"### Sizes: {path.parent.name}", "", "```json", contents.rstrip(), "```", ""])
+          for path in sorted(root.rglob("SHA256SUMS")):
+              print(f"===== {path} =====\n{path.read_text(encoding='ascii')}")
+          Path(os.environ["GITHUB_STEP_SUMMARY"]).write_text("\n".join(summary) + "\n", encoding="utf-8")
+          PY
+
   linux-flatpak-lifecycle:
     if: inputs.mode == 'linux-flatpak-lifecycle'
     name: Linux Flatpak lifecycle (${{ matrix.target }})
