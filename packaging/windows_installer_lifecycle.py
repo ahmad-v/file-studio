@@ -78,7 +78,7 @@ def exercise_family(kind: str, older: Path, newer: Path, app: str, target: str,
     install_dir.mkdir()
     first_version, second_version = "0.1.0", "0.1.1"
     operation_dir = temp / (kind + "-smoke"); operation_dir.mkdir()
-    appdata = Path(env["APPDATA"]); user_data = appdata / app; user_data.mkdir(parents=True)
+    appdata = Path(env["APPDATA"]); user_data = appdata / app; user_data.mkdir(parents=True, exist_ok=True)
     settings = user_data / "workbench.json"
     preferences = {"schema_version": 1, "theme": "Modern Dark", "follow_system_appearance": False,
                    "language": "en", "scale": 100, "panel_ratio": 34, "toolbar_visible": True}
