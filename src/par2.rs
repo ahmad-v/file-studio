@@ -118,7 +118,9 @@ pub fn create_for_directory(
             ));
         }
         if !metadata.is_file() {
-            return Err(Error::input("PAR2 source directory contains a special file"));
+            return Err(Error::input(
+                "PAR2 source directory contains a special file",
+            ));
         }
         let filename = entry.file_name();
         let filename = filename
@@ -133,9 +135,7 @@ pub fn create_for_directory(
         total_bytes = total_bytes
             .checked_add(metadata.len())
             .filter(|bytes| *bytes <= MAX_PAR2_SET_BYTES)
-            .ok_or_else(|| {
-                Error::new(ErrorKind::Limit, "PAR2 input exceeds the 512 MiB limit")
-            })?;
+            .ok_or_else(|| Error::new(ErrorKind::Limit, "PAR2 input exceeds the 512 MiB limit"))?;
         paths.push(path);
         if paths.len() > MAX_PAR2_SET_FILES {
             return Err(Error::new(
@@ -145,7 +145,9 @@ pub fn create_for_directory(
         }
     }
     if paths.is_empty() {
-        return Err(Error::input("PAR2 source directory contains no regular files"));
+        return Err(Error::input(
+            "PAR2 source directory contains no regular files",
+        ));
     }
     let recovery_percent = parse_recovery_percent(parameter)?;
     create_set(paths, output_dir, recovery_percent, job)
@@ -168,14 +170,14 @@ fn create_set(
     for path in &paths {
         let metadata = fs::symlink_metadata(path)?;
         if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err(Error::input("PAR2 inputs must be regular, non-symlink files"));
+            return Err(Error::input(
+                "PAR2 inputs must be regular, non-symlink files",
+            ));
         }
         input_bytes = input_bytes
             .checked_add(metadata.len())
             .filter(|bytes| *bytes <= MAX_PAR2_SET_BYTES)
-            .ok_or_else(|| {
-                Error::new(ErrorKind::Limit, "PAR2 input exceeds the 512 MiB limit")
-            })?;
+            .ok_or_else(|| Error::new(ErrorKind::Limit, "PAR2 input exceeds the 512 MiB limit"))?;
     }
     let input_files = paths.len();
     let request = CreateRequest::from_paths(paths)
@@ -825,9 +827,11 @@ mod tests {
         let created = create_for_input(&source_dir, &set_dir, "50", &Job::new()).unwrap();
         assert_eq!(created["input_files"], 3);
         let index = PathBuf::from(created["index"].as_str().unwrap());
-        assert!(verify_set(&index, &source_dir, &Job::new()).unwrap()["valid"]
-            .as_bool()
-            .unwrap());
+        assert!(
+            verify_set(&index, &source_dir, &Job::new()).unwrap()["valid"]
+                .as_bool()
+                .unwrap()
+        );
         let index_before_collision = fs::read(&index).unwrap();
         assert!(create_for_input(&source_dir, &set_dir, "50", &Job::new()).is_err());
         assert_eq!(fs::read(&index).unwrap(), index_before_collision);
@@ -858,8 +862,8 @@ mod tests {
         assert!(verification["repairable"].as_bool().unwrap());
 
         let destination = root.path().join("restored");
-        let recovered = recover_to_new_directory(&index, &source_dir, &destination, &Job::new())
-            .unwrap();
+        let recovered =
+            recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).unwrap();
         assert_eq!(recovered["status"], "recovered");
         for (name, bytes) in &originals {
             assert_eq!(
@@ -867,9 +871,11 @@ mod tests {
                 bytes.as_slice()
             );
         }
-        assert!(verify_set(&index, &destination, &Job::new()).unwrap()["valid"]
-            .as_bool()
-            .unwrap());
+        assert!(
+            verify_set(&index, &destination, &Job::new()).unwrap()["valid"]
+                .as_bool()
+                .unwrap()
+        );
         let damaged_source_beta = fs::read(beta_path).unwrap();
         assert_ne!(damaged_source_beta.as_slice(), originals[1].1.as_slice());
         assert!(!source_dir.join("gamma.bin").exists());
@@ -897,8 +903,7 @@ mod tests {
 
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(root.path().join("outside"), source.join("link"))
-                .unwrap();
+            std::os::unix::fs::symlink(root.path().join("outside"), source.join("link")).unwrap();
             assert!(create_for_directory(&source, &parity, "10", &Job::new()).is_err());
         }
     }
