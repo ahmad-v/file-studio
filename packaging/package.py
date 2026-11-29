@@ -56,6 +56,11 @@ def linux_tree(root,binpath,development_unsigned=False):
             path.chmod(0o755 if path.is_dir() else 0o644)
     (d/binpath.name).chmod(0o755)
 
+def rpm_version_release(value):
+    """Map the package version to RPM Version/Release fields while preserving upgrade order."""
+    version, separator, prerelease = value.partition('~')
+    return version, (f'1.{prerelease.replace("~", ".")}' if separator else '1')
+
 def build(fmt,target,binpath,out,version,development_unsigned=False):
     n,title,ver=CFG['name'],CFG['title'],version;arm=target.startswith('aarch64');stem=f'{n}-{ver}-{target}'
     with tempfile.TemporaryDirectory(prefix='studio-package-') as tmp:
@@ -78,7 +83,27 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
         elif fmt=='rpm':
             root=t/'rpm';linux_tree(root,binpath,development_unsigned);top=t/'rpmbuild'
             for sub in ('BUILD','BUILDROOT','RPMS','SOURCES','SPECS','SRPMS'):(top/sub).mkdir(parents=True)
-            source=top/'SPECS'/f'{n}.spec';source.write_text(f'Name: {n}\nVersion: {ver.split("~")[0]}\nRelease: 0.1.alpha1\nSummary: {title} development snapshot\nLicense: MIT OR Apache-2.0\nAutoReqProv: yes\nRequires: libxkbcommon-x11\n%description\nExperimental, unverified.\n%install\nmkdir -p %{{buildroot}}\ncp -a "{root}/." %{{buildroot}}/\n%files\n/usr/lib/{n}\n/usr/share/doc/{n}\n/usr/bin/{n}\n/usr/share/applications/{CFG["app_id"]}.desktop\n/usr/share/metainfo/{CFG["app_id"]}.metainfo.xml\n/usr/share/icons/hicolor/scalable/apps/{CFG["app_id"]}.svg\n')
+            rpm_version, rpm_release = rpm_version_release(ver)
+            source=top/'SPECS'/f'{n}.spec'
+            source.write_text(
+                f'Name: {n}\n'
+                f'Version: {rpm_version}\n'
+                f'Release: {rpm_release}\n'
+                f'Summary: {title} development snapshot\n'
+                'License: MIT OR Apache-2.0\n'
+                'AutoReqProv: yes\n'
+                'Requires: libxkbcommon-x11\n'
+                '%description\nExperimental, unverified.\n'
+                '%install\nmkdir -p %{buildroot}\n'
+                f'cp -a "{root}/." %{{buildroot}}/\n'
+                '%files\n'
+                f'/usr/lib/{n}\n'
+                f'/usr/share/doc/{n}\n'
+                f'/usr/bin/{n}\n'
+                f'/usr/share/applications/{CFG["app_id"]}.desktop\n'
+                f'/usr/share/metainfo/{CFG["app_id"]}.metainfo.xml\n'
+                f'/usr/share/icons/hicolor/scalable/apps/{CFG["app_id"]}.svg\n'
+            )
             call(need('rpmbuild'),'--define',f'_topdir {top}','--target','aarch64' if arm else 'x86_64','-bb',source)
             rpms=list((top/'RPMS').rglob('*.rpm'))
             if len(rpms)!=1:raise SystemExit('Unexpected RPM outputs')

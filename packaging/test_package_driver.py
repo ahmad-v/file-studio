@@ -6,10 +6,18 @@ import shutil
 import subprocess
 import sys
 
-from package import CFG, R, build, linux_tree
+from package import CFG, R, build, linux_tree, rpm_version_release
 
 
 class LinuxPackageStagingTests(unittest.TestCase):
+    def test_rpm_prerelease_release_increments_for_upgrade(self):
+        first = rpm_version_release("0.1.0~alpha1")
+        second = rpm_version_release("0.1.0~alpha2")
+        self.assertEqual(first, ("0.1.0", "1.alpha1"))
+        self.assertEqual(second, ("0.1.0", "1.alpha2"))
+        self.assertNotEqual(first, second)
+        self.assertEqual(rpm_version_release("2.0.0"), ("2.0.0", "1"))
+
     def test_unapproved_identity_still_blocks_configured_package_path(self):
         self.assertIs(CFG["approved_identity"], False)
         result = subprocess.run(
