@@ -178,6 +178,7 @@ jobs:
           if [[ "$EXPECTED_ARCH" == ARM64 ]]; then expected_deb_arch=arm64; fi
           test "$(dpkg-deb -f "$deb1" Architecture)" = "$expected_deb_arch"
           test "$(dpkg-deb -f "$deb1" Version)" = '0.1.0~alpha1'
+          dpkg-deb -f "$deb1" Depends | grep -q 'libxkbcommon-x11-0'
           dpkg-deb -c "$deb1" | grep -q "usr/share/doc/$app_name/THIRD_PARTY_NOTICES.md"
           desktop="packaging/linux/$app_id.desktop"
           desktop-file-validate "$desktop"

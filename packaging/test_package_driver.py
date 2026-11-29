@@ -58,6 +58,7 @@ class LinuxPackageStagingTests(unittest.TestCase):
             self.assertEqual(subprocess.check_output(["dpkg-deb", "-f", package, "Architecture"], text=True).strip(), "amd64")
             self.assertEqual(subprocess.check_output(["dpkg-deb", "-f", package, "Version"], text=True).strip(), "0.1.0~alpha1")
             dependencies = subprocess.check_output(["dpkg-deb", "-f", package, "Depends"], text=True)
+            self.assertIn("libxkbcommon-x11-0", dependencies)
             if CFG["name"] == "speech-studio":
                 self.assertIn("libasound2", dependencies)
             members = subprocess.check_output(["dpkg-deb", "-c", package], text=True)

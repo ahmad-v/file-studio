@@ -70,7 +70,7 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
             control.chmod(0o755)
             maintainer=CFG.get('maintainer') or ('Localwright Development Team <packages@localwright.invalid>' if development_unsigned else None)
             if not maintainer:raise SystemExit('Maintainer is not approved')
-            dependencies=['libc6','libgcc-s1','libxkbcommon0','libwayland-client0','libx11-6','libfontconfig1']
+            dependencies=['libc6','libgcc-s1','libxkbcommon0','libxkbcommon-x11-0','libwayland-client0','libx11-6','libfontconfig1']
             if n=='speech-studio':dependencies.append('libasound2')
             (control/'control').write_text(f'Package: {n}\nVersion: {ver}\nArchitecture: {"arm64" if arm else "amd64"}\nMaintainer: {maintainer}\nSection: utils\nPriority: optional\nDepends: {", ".join(dependencies)}\nDescription: {title} experimental development package\n')
             (control/'control').chmod(0o644)
@@ -78,7 +78,7 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
         elif fmt=='rpm':
             root=t/'rpm';linux_tree(root,binpath,development_unsigned);top=t/'rpmbuild'
             for sub in ('BUILD','BUILDROOT','RPMS','SOURCES','SPECS','SRPMS'):(top/sub).mkdir(parents=True)
-            source=top/'SPECS'/f'{n}.spec';source.write_text(f'Name: {n}\nVersion: {ver.split("~")[0]}\nRelease: 0.1.alpha1\nSummary: {title} development snapshot\nLicense: MIT OR Apache-2.0\nAutoReqProv: yes\n%description\nExperimental, unverified.\n%install\nmkdir -p %{{buildroot}}\ncp -a "{root}/." %{{buildroot}}/\n%files\n/usr/lib/{n}\n/usr/share/doc/{n}\n/usr/bin/{n}\n/usr/share/applications/{CFG["app_id"]}.desktop\n/usr/share/metainfo/{CFG["app_id"]}.metainfo.xml\n/usr/share/icons/hicolor/scalable/apps/{CFG["app_id"]}.svg\n')
+            source=top/'SPECS'/f'{n}.spec';source.write_text(f'Name: {n}\nVersion: {ver.split("~")[0]}\nRelease: 0.1.alpha1\nSummary: {title} development snapshot\nLicense: MIT OR Apache-2.0\nAutoReqProv: yes\nRequires: libxkbcommon-x11\n%description\nExperimental, unverified.\n%install\nmkdir -p %{{buildroot}}\ncp -a "{root}/." %{{buildroot}}/\n%files\n/usr/lib/{n}\n/usr/share/doc/{n}\n/usr/bin/{n}\n/usr/share/applications/{CFG["app_id"]}.desktop\n/usr/share/metainfo/{CFG["app_id"]}.metainfo.xml\n/usr/share/icons/hicolor/scalable/apps/{CFG["app_id"]}.svg\n')
             call(need('rpmbuild'),'--define',f'_topdir {top}','--target','aarch64' if arm else 'x86_64','-bb',source)
             rpms=list((top/'RPMS').rglob('*.rpm'))
             if len(rpms)!=1:raise SystemExit('Unexpected RPM outputs')
