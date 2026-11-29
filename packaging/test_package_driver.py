@@ -2,8 +2,10 @@
 import tempfile
 import unittest
 from pathlib import Path
+import shutil
+import subprocess
 
-from package import CFG, R, linux_tree
+from package import CFG, R, build, linux_tree
 
 
 class LinuxPackageStagingTests(unittest.TestCase):
@@ -21,6 +23,27 @@ class LinuxPackageStagingTests(unittest.TestCase):
             self.assertIn(CFG["app_id"], (app_root / "PROVISIONAL_PACKAGE_IDENTITY.txt").read_text())
             notice = root / "usr/share/doc" / CFG["name"] / "THIRD_PARTY_NOTICES.md"
             self.assertEqual(notice.read_bytes(), (R / "THIRD_PARTY_NOTICES.md").read_bytes())
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb is not installed")
+    def test_builds_unsigned_deb_with_architecture_notices_and_provisional_marker(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            binary = root / CFG["name"]
+            binary.write_bytes(b"ELF fixture, not executable")
+            output = root / "packages"
+            output.mkdir()
+
+            build("deb", "x86_64-unknown-linux-gnu", binary, output, "0.1.0~alpha1", True)
+
+            package = next(output.glob("*.deb"))
+            self.assertEqual(subprocess.check_output(["dpkg-deb", "-f", package, "Architecture"], text=True).strip(), "amd64")
+            self.assertEqual(subprocess.check_output(["dpkg-deb", "-f", package, "Version"], text=True).strip(), "0.1.0~alpha1")
+            members = subprocess.check_output(["dpkg-deb", "-c", package], text=True)
+            self.assertIn(f"usr/share/doc/{CFG['name']}/THIRD_PARTY_NOTICES.md", members)
+            extracted = root / "extracted"
+            subprocess.run(["dpkg-deb", "-x", package, extracted], check=True)
+            marker = extracted / "usr/lib" / CFG["name"] / "PROVISIONAL_PACKAGE_IDENTITY.txt"
+            self.assertIn(CFG["app_id"], marker.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
