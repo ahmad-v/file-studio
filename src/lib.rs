@@ -11,6 +11,7 @@ mod par2;
 mod png_metadata;
 mod signature;
 mod tar_archive;
+mod wave_metadata;
 use localwright_core::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -40,6 +41,8 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "jpeg-strip-metadata", label: "Remove supported JPEG metadata", hint: "Copy a JPEG without recognized EXIF, XMP and Photoshop/IPTC APP segments. Choose a new .jpg or .jpeg output; other segments and scan data are preserved." },
     Operation { id: "office-metadata", label: "Inspect Office package properties", hint: "Inspect bounded core, extended, and custom property XML in transitional .docx, .xlsx, and .pptx packages. Other package metadata is reported as unsupported." },
     Operation { id: "office-strip-metadata", label: "Remove Office package properties", hint: "Create a new .docx, .xlsx, or .pptx with recognized docProps properties emptied. ZIP payloads are bounded; custom XML, document comments, tracked revisions, and embedded metadata are outside this cleanup." },
+    Operation { id: "wav-metadata", label: "Inspect WAV metadata", hint: "Inspect bounded RIFF/WAVE LIST/INFO and Broadcast Wave bext fields without decoding audio. Other metadata chunks are reported as outside this operation. Optional JSON output." },
+    Operation { id: "wav-strip-metadata", label: "Remove supported WAV metadata", hint: "Create a new .wav with RIFF LIST/INFO and Broadcast Wave bext chunks removed. Other metadata chunks remain; the audio data chunk is preserved byte-for-byte. Existing files are never overwritten." },
     Operation { id: "exif-metadata", label: "Inspect EXIF fields", hint: "Read bounded EXIF fields from supported JPEG, TIFF, HEIF/HEIC/AVIF, PNG or WebP files. GPS and device fields can be sensitive. Optional JSON output." },
     Operation {
         id: "hex-preview",
@@ -306,6 +309,11 @@ fn inspect_report(path: &Path, job: &Job) -> Result<Value> {
         };
     } else if report["signature"] == "image/jpeg" {
         report["format_properties"] = match jpeg_metadata::process(path, None, job) {
+            Ok(properties) => properties,
+            Err(error) => json!({"inspection_error": error.message}),
+        };
+    } else if report["signature"] == "audio/wav" {
+        report["format_properties"] = match wave_metadata::process(path, None, job) {
             Ok(properties) => properties,
             Err(error) => json!({"inspection_error": error.message}),
         };
@@ -1188,6 +1196,15 @@ fn safe_cell(s: &str) -> String {
 }
 pub fn handle(r: Request, j: Job) -> Result<Outcome> {
     j.check()?;
+    if r.operation == "wav-strip-metadata" {
+        let report = wave_metadata::process(&r.input, Some(&r.output), &j)?;
+        return Ok(Outcome {
+            preview: serde_json::to_string_pretty(&report)?,
+            written: Some(r.output),
+            warnings: vec!["Removed only RIFF LIST/INFO and BWF bext chunks. Other metadata may remain; selective WAV metadata removal is not a guarantee of anonymity. The source file was preserved and audio data chunks are copied unchanged.".into()],
+            ..Outcome::default()
+        });
+    }
     if r.operation == "office-strip-metadata" {
         let report = office_metadata::sanitize(&r.input, &r.output, &j)?;
         return Ok(Outcome {
@@ -1388,6 +1405,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         }
         "jpeg-metadata" => jpeg_metadata::process(&r.input, None, &j)?,
         "office-metadata" => office_metadata::inspect(&r.input, &j)?,
+        "wav-metadata" => wave_metadata::process(&r.input, None, &j)?,
         "exif-metadata" => exif_metadata::inspect(&r.input, &j)?,
         "backup-verify" => backup::verify(&r.input, &j)?,
         "jpeg-strip-metadata" => {

@@ -3,6 +3,68 @@ use serde_json::{json, Value};
 use std::{fs, io::Write};
 
 #[test]
+fn wav_metadata_routes_are_registered_and_preserve_the_input() {
+    fn chunk(id: &[u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(id);
+        bytes.extend_from_slice(&u32::try_from(data.len()).unwrap().to_le_bytes());
+        bytes.extend_from_slice(data);
+        if data.len() % 2 != 0 {
+            bytes.push(0);
+        }
+        bytes
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("metadata.wav");
+    let output = dir.path().join("metadata-clean.wav");
+    let mut info = b"INFO".to_vec();
+    info.extend(chunk(b"INAM", b"Field\0"));
+    let mut chunks = b"WAVE".to_vec();
+    chunks.extend(chunk(
+        b"fmt ",
+        &[1, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0],
+    ));
+    chunks.extend(chunk(b"LIST", &info));
+    chunks.extend(chunk(b"data", &[1, 2, 3, 4]));
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(&u32::try_from(chunks.len()).unwrap().to_le_bytes());
+    wav.extend(chunks);
+    fs::write(&input, &wav).unwrap();
+
+    assert!(file_studio::OPERATIONS
+        .iter()
+        .any(|operation| operation.id == "wav-metadata"));
+    let report = file_studio::handle(
+        Request {
+            operation: "wav-metadata".into(),
+            input: input.clone(),
+            ..Request::default()
+        },
+        Job::new(),
+    )
+    .unwrap();
+    let report: Value = serde_json::from_str(&report.preview).unwrap();
+    assert_eq!(report["info_fields"][0]["value"], "Field");
+
+    let outcome = file_studio::handle(
+        Request {
+            operation: "wav-strip-metadata".into(),
+            input: input.clone(),
+            output: output.clone(),
+            ..Request::default()
+        },
+        Job::new(),
+    )
+    .unwrap();
+    assert_eq!(outcome.written, Some(output.clone()));
+    assert_eq!(fs::read(&input).unwrap(), wav);
+    let cleaned = fs::read(output).unwrap();
+    assert!(cleaned.windows(4).any(|window| window == b"data"));
+    assert!(!cleaned.windows(4).any(|window| window == b"LIST"));
+}
+
+#[test]
 fn compares_saved_inventory_sizes_without_opening_any_listed_paths() {
     let dir = tempfile::tempdir().unwrap();
     let before = dir.path().join("before.json");

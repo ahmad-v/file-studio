@@ -130,6 +130,20 @@
       "fixture_status": "Synthetic fixtures verify recognized properties removed, source unchanged, retained document payload and no-overwrite; hosted verification pending"
     },
     {
+      "operation": "wav-metadata",
+      "description": "Bounded RIFF/WAVE LIST/INFO and Broadcast Wave bext field inspection; scans chunk headers without decoding or materializing audio payload",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic INFO/BWF inspection and malformed-length fixtures added; hosted verification pending"
+    },
+    {
+      "operation": "wav-strip-metadata",
+      "description": "Copy-on-write removal of RIFF/WAVE LIST/INFO and BWF bext chunks, streaming other chunks unchanged",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic copy-on-write, source preservation, audio chunk retention, collision, and malformed-container fixtures added; hosted verification pending"
+    },
+    {
       "operation": "hex-preview",
       "description": "Bounded file window with hex and printable ASCII",
       "status": "implemented-unverified",
