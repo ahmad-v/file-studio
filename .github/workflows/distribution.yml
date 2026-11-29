@@ -193,6 +193,8 @@ jobs:
           BUILD_TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
+          trap 'status=$?; if ((status != 0)); then echo "Lifecycle failed at or before: ${LIFECYCLE_STAGE:-initialization}" >&2; if [[ -f "$RUNNER_TEMP/evidence/operation-output.txt" ]]; then cat "$RUNNER_TEMP/evidence/operation-output.txt" >&2; fi; if [[ -f "$RUNNER_TEMP/evidence/gui.log" ]]; then cat "$RUNNER_TEMP/evidence/gui.log" >&2; fi; fi; exit "$status"' EXIT
+          export LIFECYCLE_STAGE=package-install
           mapfile -t values < <(python3 - <<'PY'
           import json
           with open("packaging/config.json", encoding="utf-8") as source:
@@ -213,11 +215,13 @@ jobs:
           dpkg-query -W -f='${Status} ${Version}\n' "$app_name" | grep -q 'install ok installed 0.1.0~alpha1'
           ldd "/usr/lib/$app_name/$app_name" | tee "$RUNNER_TEMP/evidence/ldd.txt"
           if grep -q 'not found' "$RUNNER_TEMP/evidence/ldd.txt"; then exit 1; fi
+          export LIFECYCLE_STAGE=desktop-and-payload-checks
           desktop="/usr/share/applications/$app_id.desktop"
           desktop-file-validate "$desktop"
           test -f "/usr/share/metainfo/$app_id.metainfo.xml"
           test -f "/usr/share/icons/hicolor/scalable/apps/$app_id.svg"
           du -sb "/usr/lib/$app_name" > "$RUNNER_TEMP/evidence/installed-bytes.txt"
+          export LIFECYCLE_STAGE=operation-fixture
           mkdir -p "$RUNNER_TEMP/lifecycle-input"
           input="$RUNNER_TEMP/lifecycle-input/source"
           output="$RUNNER_TEMP/evidence/operation-output"
@@ -256,6 +260,7 @@ jobs:
           esac
           source_sha256="$(sha256sum "$input" | cut -d ' ' -f 1)"
           trace="$RUNNER_TEMP/evidence/network.trace"
+          export LIFECYCLE_STAGE=offline-operation
           strace -f -qq -e trace=network -o "$trace" "$app" "${operation[@]}" > "$RUNNER_TEMP/evidence/operation-output.txt" 2>&1
           if grep -Eq 'socket\(AF_INET6?,|connect\(.*sa_family=AF_INET6?|sendto\(.*sa_family=AF_INET6?|sendmsg\(.*sa_family=AF_INET6?' "$trace"; then
             echo 'The installed headless operation attempted IP network access' >&2
@@ -274,6 +279,7 @@ jobs:
             data-studio) grep -q '"rows": 3' "$RUNNER_TEMP/evidence/operation-output.txt" ;;
             speech-studio) grep -q '16000 samples, 1.000 seconds' "$RUNNER_TEMP/evidence/operation-output.txt" ;;
           esac
+          export LIFECYCLE_STAGE=source-preservation-and-gui-launch
           test "$source_sha256" = "$(sha256sum "$input" | cut -d ' ' -f 1)"
           cp "$input" "$RUNNER_TEMP/evidence/"
           set +e
@@ -282,6 +288,7 @@ jobs:
           set -e
           if grep -Eiq 'panicked at|thread .* panicked|panic occurred' "$RUNNER_TEMP/evidence/gui.log"; then exit 1; fi
           case "$gui_status" in 0|124|143) ;; *) cat "$RUNNER_TEMP/evidence/gui.log"; exit "$gui_status" ;; esac
+          export LIFECYCLE_STAGE=upgrade-and-user-data-preservation
           sudo apt-get install -y "$deb2"
           dpkg-query -W -f='${Status} ${Version}\n' "$app_name" | grep -q 'install ok installed 0.1.0~alpha2'
           python3 - "$XDG_CONFIG_HOME/$app_name/workbench.json" <<'PY'
@@ -291,6 +298,7 @@ jobs:
           assert preferences["theme"] == "Modern Dark" and preferences["scale"] == 100
           PY
           test "$(cat "$XDG_CONFIG_HOME/$app_name/lifecycle-sentinel.txt")" = preserve-me
+          export LIFECYCLE_STAGE=uninstall-and-user-data-preservation
           sudo apt-get remove -y "$app_name"
           test ! -e "/usr/lib/$app_name/$app_name"
           test ! -e "/usr/bin/$app_name"
