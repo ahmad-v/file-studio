@@ -171,7 +171,13 @@ pub fn sanitize(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    // Verification identifies the package from its extension. Keep the
+    // validated input format on the temporary output so verification exercises
+    // the same DOCX/XLSX/PPTX route as the final destination.
+    let suffix = format!(".{input_extension}");
+    let mut temporary = tempfile::Builder::new()
+        .suffix(&suffix)
+        .tempfile_in(parent)?;
     let mut writer = ZipWriter::new(temporary.as_file_mut());
     let mut total_written = 0u64;
     for info in &entries {
@@ -575,6 +581,12 @@ fn parse_office_property_xml(part: Part, bytes: &[u8], job: &Job) -> Result<(Vec
         if node == root {
             continue;
         }
+        // Custom properties wrap their typed value in a `<property>` element.
+        // Reading both the wrapper and its value child reports the same
+        // metadata twice, so report leaf values only.
+        if node.children().any(|child| child.is_element()) {
+            continue;
+        }
         let text = node
             .children()
             .filter_map(|child| child.text())
@@ -874,7 +886,13 @@ mod tests {
 
     #[test]
     fn preflight_rejects_duplicate_and_file_directory_conflicts() {
-        for names in [["one", "one"], ["one", "one/child"]] {
+        // ZIP writers reject identical member names. Case-folded collisions
+        // are also ambiguous across common extraction tools, so preflight
+        // rejects them as duplicate paths.
+        for names in [
+            ["docProps/core.xml", "docprops/CORE.XML"],
+            ["one", "one/child"],
+        ] {
             let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
             for name in names {
                 writer
