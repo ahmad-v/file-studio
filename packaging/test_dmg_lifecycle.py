@@ -1,10 +1,27 @@
+import tempfile
 import unittest
+from pathlib import Path
 
-from dmg_lifecycle import validate_info_plist
+from dmg_lifecycle import collect_bundle_evidence, validate_info_plist
 from package import CFG, macos_bundle_versions
 
 
 class DmgLifecycleTests(unittest.TestCase):
+    def test_bundle_evidence_is_captured_before_mounted_source_disappears(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            app = Path(temporary) / "Example.app"
+            resources = app / "Contents" / "Resources"
+            resources.mkdir(parents=True)
+            notice = resources / "THIRD_PARTY_NOTICES.md"
+            notice.write_text("third party notice\n", encoding="utf-8")
+            (app / "Contents" / "Info.plist").write_bytes(b"plist")
+            content, size = collect_bundle_evidence(app)
+            self.assertEqual(content, "third party notice\n")
+            self.assertEqual(size, len(b"third party notice\n") + len(b"plist"))
+            app.rename(Path(temporary) / "unmounted.app")
+            self.assertEqual(content, "third party notice\n")
+            self.assertGreater(size, 0)
+
     def test_accepts_configured_application_bundle_identity(self):
         validate_info_plist({
             "CFBundleExecutable": CFG["name"],

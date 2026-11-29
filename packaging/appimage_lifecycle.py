@@ -26,6 +26,11 @@ def run(args: list[str], *, cwd: Path, env: dict[str, str], timeout: int = 120) 
     return result
 
 
+def resolve_lifecycle_paths(output: Path, evidence: Path) -> tuple[Path, Path]:
+    """Make artifacts absolute because child processes run from temporary directories."""
+    return output.expanduser().resolve(), evidence.expanduser().resolve()
+
+
 def has_external_network_syscall(trace: str) -> bool:
     return bool(re.search(r"(?:socket|connect|sendto|recvfrom|sendmsg|recvmsg)\([^\n]*(?:AF_INET6?|sin6?_port)", trace))
 
@@ -69,6 +74,7 @@ def main() -> int:
         parser.error("an executable AppImage is required")
     if args.output.exists() or args.evidence.exists():
         parser.error("output and evidence paths must not already exist")
+    args.output, args.evidence = resolve_lifecycle_paths(args.output, args.evidence)
     app = CFG["name"]
     expected_arch = "ARM64" if args.target.startswith("aarch64") else "X64"
     if os.environ.get("RUNNER_ARCH") != expected_arch:
