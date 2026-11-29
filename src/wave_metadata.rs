@@ -38,13 +38,13 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
     if !before.is_file() || before.file_type().is_symlink() {
         return Err(Error::input("Expected a regular non-symlink WAV file"));
     }
-    let identity_before = file_id::get_low_res_file_id(input).ok();
+    let identity_before = path_identity(input);
     let mut source = File::open(input)?;
     let opened = source.metadata()?;
     if opened.len() != before.len() || opened.modified().ok() != before.modified().ok() {
         return Err(Error::input("WAV changed while it was being opened"));
     }
-    if identity_before.is_some() && file_id::get_low_res_file_id(input).ok() != identity_before {
+    if identity_before.is_some() && path_identity(input) != identity_before {
         return Err(Error::input("WAV path changed while it was being opened"));
     }
     let mut chunks = parse_chunks(&mut source, opened.len(), job)?;
@@ -84,8 +84,7 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
         || inspected_path.len() != before.len()
         || inspected_path.modified().ok() != before.modified().ok()
         || inspected_path.file_type().is_symlink()
-        || (identity_before.is_some()
-            && file_id::get_low_res_file_id(input).ok() != identity_before)
+        || (identity_before.is_some() && path_identity(input) != identity_before)
     {
         return Err(Error::input("WAV changed during metadata inspection"));
     }
@@ -130,7 +129,7 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
             )?;
             let source_after = source.metadata()?;
             let path_after = fs::symlink_metadata(input)?;
-            let identity_after = file_id::get_low_res_file_id(input).ok();
+            let identity_after = path_identity(input);
             if source_after.len() != opened.len()
                 || source_after.modified().ok() != opened.modified().ok()
                 || path_after.len() != before.len()
@@ -235,6 +234,24 @@ fn is_info_list(file: &mut File, chunk: &Chunk) -> Result<bool> {
     let mut kind = [0; 4];
     file.read_exact(&mut kind)?;
     Ok(&kind == b"INFO")
+}
+
+#[cfg(unix)]
+fn path_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(path)
+        .ok()
+        .map(|metadata| (metadata.dev(), metadata.ino()))
+}
+
+#[cfg(windows)]
+fn path_identity(path: &Path) -> Option<file_id::FileId> {
+    file_id::get_low_res_file_id(path).ok()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn path_identity(_path: &Path) -> Option<()> {
+    None
 }
 
 fn parse_info_list(
@@ -445,7 +462,7 @@ mod tests {
         bext[256..264].copy_from_slice(b"Station1");
         bext[338..342].copy_from_slice(&1234u32.to_le_bytes());
         let original = wav(&[format_chunk(), chunk(b"bext", &bext), data_chunk()]);
-        fs::write(&input, original).unwrap();
+        fs::write(&input, &original).unwrap();
 
         let report = process(&input, None, &job()).unwrap();
         assert_eq!(report["broadcast_wave_fields"][0]["value"], "Field report");
