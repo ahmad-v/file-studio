@@ -143,6 +143,50 @@ def gui_smoke(executable: Path, env: dict[str, str], log: Path) -> None:
                     process.wait(timeout=5)
 
 
+def block_application_network(executable: Path, display_name: str) -> tuple[str | None, list[str]]:
+    """Try a narrow outbound block; report lack of runner privilege without hiding it."""
+    env = os.environ.copy()
+    env["LW_PORTABLE_FIREWALL_RULE"] = display_name
+    env["LW_PORTABLE_EXECUTABLE"] = str(executable)
+    powershell = (
+        "$ErrorActionPreference='Stop'; "
+        "New-NetFirewallRule -DisplayName $env:LW_PORTABLE_FIREWALL_RULE "
+        "-Direction Outbound -Program $env:LW_PORTABLE_EXECUTABLE "
+        "-Action Block -Profile Any | Out-Null"
+    )
+    attempts: list[str] = []
+    result = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", powershell],
+        env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    if result.returncode == 0:
+        return "powershell", attempts
+    attempts.append(f"New-NetFirewallRule: {result.stdout.strip()} {result.stderr.strip()}".strip())
+
+    result = subprocess.run(
+        ["netsh", "advfirewall", "firewall", "add", "rule", f"name={display_name}",
+         "dir=out", "action=block", f"program={executable}", "enable=yes", "profile=any"],
+        env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+    )
+    if result.returncode == 0:
+        return "netsh", attempts
+    attempts.append(f"netsh advfirewall: {result.stdout.strip()} {result.stderr.strip()}".strip())
+    return None, attempts
+
+
+def remove_application_network_block(display_name: str, mechanism: str | None) -> None:
+    if mechanism == "powershell":
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+             "Remove-NetFirewallRule -DisplayName $env:LW_PORTABLE_FIREWALL_RULE -ErrorAction SilentlyContinue"],
+            env={**os.environ, "LW_PORTABLE_FIREWALL_RULE": display_name},
+            capture_output=True, check=False,
+        )
+    elif mechanism == "netsh":
+        subprocess.run(["netsh", "advfirewall", "firewall", "delete", "rule",
+                        f"name={display_name}"], capture_output=True, check=False)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", required=True, choices=("x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"))
@@ -205,18 +249,12 @@ def main() -> int:
         env["APPDATA"] = str(user_data)
 
         firewall_rule = f"LocalwrightPortable-{app}-{uuid.uuid4()}"
-        rule = subprocess.run(["netsh", "advfirewall", "firewall", "add", "rule",
-                               f"name={firewall_rule}", "dir=out", "action=block",
-                               f"program={executable}", "enable=yes", "profile=any"],
-                              capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if rule.returncode:
-            raise RuntimeError(f"could not establish per-executable offline firewall rule: {rule.stderr}")
+        firewall_mechanism, firewall_errors = block_application_network(executable, firewall_rule)
         try:
             operation_evidence = verify_operation(app, executable, temp, env)
             gui_smoke(executable, env, temp / "gui.log")
         finally:
-            subprocess.run(["netsh", "advfirewall", "firewall", "delete", "rule", f"name={firewall_rule}"],
-                           capture_output=True, check=False)
+            remove_application_network_block(firewall_rule, firewall_mechanism)
 
         persisted = json.loads(settings_path.read_text(encoding="utf-8"))
         if persisted.get("theme") != "Modern Dark" or persisted.get("scale") != 100:
@@ -249,7 +287,11 @@ def main() -> int:
                 "zip_crc_and_extraction": "passed",
                 "third_party_notices": "passed",
                 "representative_cli_operation": "passed",
-                "outbound_firewall_block_for_application_executable": "passed",
+                "offline_local_operation": (
+                    "passed with per-executable outbound firewall block active"
+                    if firewall_mechanism else
+                    "not verified: runner did not permit an outbound firewall rule"
+                ),
                 "gui_visible_window_launch": "passed",
                 "isolated_user_settings_loaded_and_retained": "passed",
                 "same_payload_replacement_smoke": "passed (not a versioned upgrade)",
@@ -259,6 +301,11 @@ def main() -> int:
                 "signing_or_release_acceptance": "unsigned development artifact only",
             },
             "operation": operation_evidence,
+            "network_isolation": {
+                "enforced": firewall_mechanism is not None,
+                "mechanism": firewall_mechanism,
+                "details": firewall_errors,
+            },
             "sha256": digest,
             "compressed_bytes": archive_bytes,
             "extracted_application_bytes": extracted_bytes,
