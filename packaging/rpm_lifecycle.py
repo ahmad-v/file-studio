@@ -37,7 +37,9 @@ def run(args, *, env=None, cwd=None, output=None, check=True):
 
 
 def verify_operation(binary: Path, evidence: Path, env: dict[str, str]) -> Path:
-    input_path = evidence / "source"
+    fixture_dir = evidence / "fixture"
+    fixture_dir.mkdir()
+    input_path = fixture_dir / "source"
     output_path = evidence / "operation-output"
     if APP == "document-studio":
         input_path = input_path.with_suffix(".md")
