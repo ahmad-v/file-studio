@@ -116,6 +116,20 @@
       "fixture_status": "Unit fixtures added; hosted Check pending"
     },
     {
+      "operation": "office-metadata",
+      "description": "Bounded inspection of core, extended, and custom property XML in transitional DOCX/XLSX/PPTX package parts",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic fixtures cover DOCX, XLSX, PPTX, properties, malformed XML, unsafe paths, duplicate paths, and expansion limits; hosted verification pending"
+    },
+    {
+      "operation": "office-strip-metadata",
+      "description": "Copy-on-write clearing of recognized Office docProps XML parts, with bounded ZIP handling and output reinspection",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic fixtures verify recognized properties removed, source unchanged, retained document payload and no-overwrite; hosted verification pending"
+    },
+    {
       "operation": "hex-preview",
       "description": "Bounded file window with hex and printable ASCII",
       "status": "implemented-unverified",
@@ -337,6 +351,68 @@
         "x86_64-unknown-linux-gnu"
       ],
       "fixture_status": "Linux round-trip, wrong-key, tampering and no-plaintext-publication fixtures passed"
+    },
+    {
+      "operation": "signature-keygen",
+      "description": "Generate a versioned Ed25519 key pair; the private key file is created with restrictive owner-only permissions but is not passphrase-encrypted",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Age-scrypt protected key workflows and compatibility tests implemented; targeted tests and hosted CI pending."
+    },
+    {
+      "operation": "signature-protect-key",
+      "description": "Migrate a legacy schema-v1 plaintext Ed25519 key to a new passphrase-protected age-scrypt schema-v2 file; source remains unchanged",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Legacy migration, source preservation, wrong passphrase and permissions tests added; targeted tests and hosted CI pending."
+    },
+    {
+      "operation": "signature-export-public",
+      "description": "Export a public Ed25519 key and SHA-256 fingerprint from a private key file",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Age-scrypt protected key workflows and compatibility tests implemented; targeted tests and hosted CI pending."
+    },
+    {
+      "operation": "signature-create",
+      "description": "Create interoperable OpenSSH SSHSIG v1 Ed25519 signatures in the file-studio namespace using streamed SHA-512; accept legacy File Studio JSON v1 for verification; refuse overwrite",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Age-scrypt protected key workflows and compatibility tests implemented; targeted tests and hosted CI pending."
+    },
+    {
+      "operation": "signature-verify",
+      "description": "Verify OpenSSH SSHSIG v1 and legacy File Studio JSON v1 detached signatures; optionally compare standard OpenSSH or legacy JSON public keys; key possession does not establish real-world identity",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Age-scrypt protected key workflows and compatibility tests implemented; targeted tests and hosted CI pending."
+    },
+    {
+      "operation": "par2-create",
+      "description": "Create a bounded single-file PAR2 recovery set with the MIT-licensed parmesan-par2 engine",
+      "status": "implemented-unverified",
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "fixture_status": "Linux x86_64 test passes; one-file creation only; hosted platform verification pending"
+    },
+    {
+      "operation": "par2-verify",
+      "description": "Read-only verification of a PAR2 set against a source directory",
+      "status": "implemented-unverified",
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "fixture_status": "Linux x86_64 test passes; verification cannot be cancelled during the engine phase; hosted platform verification pending"
+    },
+    {
+      "operation": "par2-recover",
+      "description": "Verify and repair damaged or missing files into a new no-overwrite destination",
+      "status": "implemented-unverified",
+      "targets": [
+        "x86_64-unknown-linux-gnu"
+      ],
+      "fixture_status": "Linux x86_64 damaged-copy recovery fixture passes; engine repair phase is not interruptible; hosted platform verification pending"
     }
   ]
 }
