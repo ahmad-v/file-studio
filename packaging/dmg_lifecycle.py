@@ -14,7 +14,7 @@ import tempfile
 import time
 import wave
 
-from package import CFG, check_binary
+from package import CFG, check_binary, macos_bundle_versions
 from portable_lifecycle import operation_fixture, validate_operation_result
 
 
@@ -30,8 +30,16 @@ def validate_info_plist(info: dict[str, object]) -> None:
     executable_name = CFG["name"]
     if info.get("CFBundleExecutable") != executable_name or info.get("CFBundleIdentifier") != CFG["app_id"]:
         raise RuntimeError("application identity does not match the reviewed package configuration")
+    if info.get("CFBundleName") != CFG["title"]:
+        raise RuntimeError("application display name does not match the reviewed package configuration")
     if info.get("CFBundlePackageType") != "APPL":
         raise RuntimeError("Info.plist does not identify an application bundle")
+    expected_version, expected_short_version = macos_bundle_versions(CFG["package_version"])
+    if (info.get("CFBundleVersion"), info.get("CFBundleShortVersionString")) != (
+        expected_version,
+        expected_short_version,
+    ):
+        raise RuntimeError("Info.plist versions do not match the package configuration")
 
 
 def verify_bundle(app: Path, target: str) -> tuple[Path, dict[str, object]]:
@@ -59,8 +67,12 @@ def verify_bundle(app: Path, target: str) -> tuple[Path, dict[str, object]]:
 
 
 def mount_dmg(image: Path, mountpoint: Path) -> Path:
+    call(["hdiutil", "verify", str(image)], env=os.environ.copy())
     call(["hdiutil", "attach", "-readonly", "-nobrowse", "-noverify", "-mountpoint",
           str(mountpoint), "-plist", str(image)], env=os.environ.copy())
+    applications = mountpoint / "Applications"
+    if not applications.is_symlink() or os.readlink(applications) != "/Applications":
+        raise RuntimeError("DMG does not provide the expected Applications shortcut")
     candidates = list(mountpoint.glob("*.app"))
     if len(candidates) != 1:
         raise RuntimeError(f"mounted DMG must contain exactly one .app, found {len(candidates)}")
@@ -146,6 +158,7 @@ def main() -> int:
             "compressed_bytes": image.stat().st_size,
             "application_bundle_bytes": sum(p.stat().st_size for p in app.rglob("*") if p.is_file()),
             "mount": "passed",
+            "disk_image_integrity": "passed (hdiutil verify)",
             "bundle_validation": details,
             "installation": "copied from mounted image to isolated Applications directory",
             "native_cli_help": "passed",

@@ -1,0 +1,38 @@
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+from appimage_lifecycle import has_external_network_syscall
+
+
+class AppImageLifecycleTests(unittest.TestCase):
+    def test_network_trace_detects_inet_sockets_and_connects(self):
+        self.assertTrue(has_external_network_syscall('socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 3'))
+        self.assertTrue(has_external_network_syscall('connect(3, {sa_family=AF_INET6, sin6_port=htons(443)}, 28) = 0'))
+
+    def test_network_trace_allows_unix_local_sockets(self):
+        self.assertFalse(has_external_network_syscall('socket(AF_UNIX, SOCK_STREAM, 0) = 3'))
+
+    def test_native_assets_and_runtime_source_are_pinned(self):
+        manifest = json.loads((Path(__file__).parent / 'appimage/assets.json').read_text())
+        for architecture in ('x86_64', 'aarch64'):
+            for component in ('appimagetool', 'type2_runtime'):
+                record = manifest[component]['assets'][architecture]
+                self.assertRegex(record['sha256'], r'^[0-9a-f]{64}$')
+                self.assertIn(architecture, record['url'])
+        self.assertRegex(manifest['type2_runtime']['source']['sha256'], r'^[0-9a-f]{64}$')
+        license_text = (Path(__file__).parent / 'appimage/type2-runtime-LICENSE.txt').read_text()
+        for component in ('musl libc', 'libfuse', 'squashfuse', 'libzstd', 'zlib'):
+            self.assertIn(component, license_text)
+
+    def test_tool_preparer_imports_from_repository_root(self):
+        script = Path(__file__).parent / 'appimage/prepare_tools.py'
+        result = subprocess.run([sys.executable, str(script), '--help'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('--target', result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()
