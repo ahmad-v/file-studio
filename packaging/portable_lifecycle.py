@@ -316,6 +316,7 @@ def main() -> int:
         (args.evidence / "lifecycle.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         (args.output / "SHA256SUMS").write_text(f"{digest}  {archive.name}\n", encoding="ascii")
         (args.evidence / "size.txt").write_text(f"compressed_bytes={archive_bytes}\nextracted_application_bytes={extracted_bytes}\n", encoding="ascii")
+        print("PORTABLE_LIFECYCLE_EVIDENCE=" + json.dumps(record, sort_keys=True))
     return 0
 
 
