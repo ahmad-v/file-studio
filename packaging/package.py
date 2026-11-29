@@ -143,7 +143,9 @@ def flatpak_build(target,binpath,tree,out,version):
         manifest=flatpak_manifest(tree,staging,version)
         manifest_path=staging/'manifest.json';manifest_path.write_text(json.dumps(manifest,indent=2)+'\n',encoding='utf-8')
         repo=t/'repo';build_dir=t/'build'
-        call(need('flatpak-builder'),'--force-clean',f'--repo={repo}',build_dir,manifest_path)
+        # Keep the exported OSTree ref aligned with the branch consumed by
+        # build-bundle and the versioned local-install lifecycle test.
+        call(need('flatpak-builder'),'--force-clean','--default-branch=stable',f'--repo={repo}',build_dir,manifest_path)
         dest=out/(stem+'.flatpak')
         call(need('flatpak'),'build-bundle',f'--arch={flatpak_arch}',repo,dest,app_id,'stable')
         return dest

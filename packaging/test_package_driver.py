@@ -5,8 +5,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from unittest.mock import patch
 
-from package import CFG, R, build, linux_tree, rpm_version_release
+from package import CFG, R, build, flatpak_build, linux_tree, rpm_version_release
 from rpm_lifecycle import verify_checksum_manifest
 
 
@@ -100,6 +101,24 @@ class LinuxPackageStagingTests(unittest.TestCase):
             subprocess.run(["dpkg-deb", "-x", package, extracted], check=True)
             marker = extracted / "usr/lib" / CFG["name"] / "PROVISIONAL_PACKAGE_IDENTITY.txt"
             self.assertIn(CFG["app_id"], marker.read_text(encoding="utf-8"))
+
+    def test_flatpak_bundle_ref_matches_the_builder_branch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            payload = root / "payload"
+            payload.mkdir()
+            (payload / CFG["name"]).write_bytes(b"native fixture")
+            output = root / "out"
+            output.mkdir()
+            with patch("package.need", return_value="flatpak-tool"), patch("package.call") as call:
+                result = flatpak_build("x86_64-unknown-linux-gnu", root / CFG["name"], payload,
+                                       output, "0.1.0")
+
+            build_args = call.call_args_list[0].args
+            bundle_args = call.call_args_list[1].args
+            self.assertIn("--default-branch=stable", build_args)
+            self.assertEqual(bundle_args[-1], "stable")
+            self.assertEqual(result.name, f"{CFG['name']}-0.1.0-x86_64-unknown-linux-gnu.flatpak")
 
 
 if __name__ == "__main__":
