@@ -19,6 +19,8 @@ on:
         options:
           - portable-preview
           - windows-portable-lifecycle
+          - macos-dmg-lifecycle
+          - linux-appimage-lifecycle
           - linux-deb-lifecycle
           - linux-rpm-lifecycle
         default: portable-preview
@@ -35,6 +37,135 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  linux-appimage-lifecycle:
+    if: inputs.mode == 'linux-appimage-lifecycle'
+    name: Linux AppImage lifecycle (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    concurrency:
+      group: package-appimage-${{ github.workflow }}-${{ github.ref }}-${{ matrix.target }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            arch: X64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: ARM64
+    env:
+      CARGO_TERM_COLOR: always
+      BUILD_TARGET: ${{ matrix.target }}
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify native runner architecture
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+      - name: Install GUI, tracing and build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev strace xvfb
+      - name: Restore release Cargo dependencies and target
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: appimage-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}-release-${{ github.sha }}
+          restore-keys: |
+            appimage-${{ runner.os }}-${{ runner.arch }}-${{ matrix.target }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}-release-
+      - name: Build locked native GUI application
+        run: cargo build --locked --release --target "$BUILD_TARGET"
+      - name: Acquire and verify pinned AppImage tools and source
+        run: python3 packaging/appimage/prepare_tools.py --target "$BUILD_TARGET" --output "$PWD/dist/appimage-tools"
+      - name: Build native AppImage and run lifecycle smoke
+        run: |
+          app="${GITHUB_REPOSITORY##*/}"
+          python3 packaging/package.py --target "$BUILD_TARGET" --format appimage \
+            --binary "$PWD/target/$BUILD_TARGET/release/$app" --development-unsigned \
+            --output-dir dist/appimage-package
+          shopt -s nullglob
+          images=(dist/appimage-package/*.AppImage)
+          test "${#images[@]}" -eq 1
+          python3 packaging/appimage_lifecycle.py --target "$BUILD_TARGET" \
+            --image "${images[0]}" --output dist/appimage-installed-test \
+            --evidence dist/appimage-evidence
+          cat dist/appimage-evidence/lifecycle.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload AppImage, test payload and lifecycle evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ github.event.repository.name }}-appimage-${{ matrix.target }}
+          path: |
+            dist/appimage-package/
+            dist/appimage-installed-test/
+            dist/appimage-evidence/
+            dist/appimage-tools/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  macos-dmg-lifecycle:
+    if: inputs.mode == 'macos-dmg-lifecycle'
+    name: Apple Silicon DMG lifecycle
+    runs-on: macos-15
+    timeout-minutes: 90
+    concurrency:
+      group: package-dmg-${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
+    env:
+      CARGO_TERM_COLOR: always
+      BUILD_TARGET: aarch64-apple-darwin
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify Apple Silicon runner
+        run: test "$RUNNER_ARCH" = "ARM64"
+      - name: Restore release Cargo dependencies and target
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: dmg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}-release-${{ github.sha }}
+          restore-keys: |
+            dmg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock') }}-release-
+      - name: Build locked native GUI application
+        run: cargo build --locked --release --target "$BUILD_TARGET"
+      - name: Build unsigned DMG and verify lifecycle
+        run: |
+          app="${GITHUB_REPOSITORY##*/}"
+          python3 packaging/package.py --target "$BUILD_TARGET" --format dmg \
+            --binary "$PWD/target/$BUILD_TARGET/release/$app" --development-unsigned \
+            --output-dir dist/dmg-development
+          shopt -s nullglob
+          images=(dist/dmg-development/*.dmg)
+          test "${#images[@]}" -eq 1
+          python3 packaging/dmg_lifecycle.py --target "$BUILD_TARGET" \
+            --image "${images[0]}" --evidence dist/dmg-evidence
+          cat dist/dmg-evidence/lifecycle.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload unsigned DMG and lifecycle evidence
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: ${{ github.event.repository.name }}-dmg-aarch64-apple-darwin
+          path: |
+            dist/dmg-development/
+            dist/dmg-evidence/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
   windows-portable-lifecycle:
     if: inputs.mode == 'windows-portable-lifecycle'
     name: Windows portable lifecycle (${{ matrix.target }})

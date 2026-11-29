@@ -61,6 +61,13 @@ def rpm_version_release(value):
     version, separator, prerelease = value.partition('~')
     return version, (f'1.{prerelease.replace("~", ".")}' if separator else '1')
 
+def macos_bundle_versions(value):
+    """Convert the package's prerelease-aware SemVer into Apple bundle version keys."""
+    short = value.partition('~')[0]
+    if not re.fullmatch(r'\d+(?:\.\d+){0,2}', short):
+        raise SystemExit(f'Package version cannot be represented in Info.plist: {value}')
+    return short, short
+
 def build(fmt,target,binpath,out,version,development_unsigned=False):
     n,title,ver=CFG['name'],CFG['title'],version;arm=target.startswith('aarch64');stem=f'{n}-{ver}-{target}'
     with tempfile.TemporaryDirectory(prefix='studio-package-') as tmp:
@@ -110,7 +117,8 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
             shutil.copy2(rpms[0],out/rpms[0].name)
         elif fmt=='dmg':
             app=t/(title+'.app');mac=app/'Contents/MacOS';mac.mkdir(parents=True);shutil.copy2(binpath,mac/n);resources=app/'Contents/Resources';payload(resources,binpath,development_unsigned);(resources/binpath.name).unlink()
-            with (app/'Contents/Info.plist').open('wb') as f:plistlib.dump({'CFBundleIdentifier':CFG['app_id'],'CFBundleName':title,'CFBundleExecutable':n,'CFBundlePackageType':'APPL','CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True},f)
+            bundle_version, short_version = macos_bundle_versions(ver)
+            with (app/'Contents/Info.plist').open('wb') as f:plistlib.dump({'CFBundleIdentifier':CFG['app_id'],'CFBundleName':title,'CFBundleExecutable':n,'CFBundlePackageType':'APPL','CFBundleInfoDictionaryVersion':'6.0','CFBundleVersion':bundle_version,'CFBundleShortVersionString':short_version,'LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True},f)
             call(need('codesign'),'--force','--sign','-',app);call('codesign','--verify','--strict',app)
             image=t/'image';image.mkdir();shutil.move(app,image/app.name);(image/'Applications').symlink_to('/Applications');call(need('hdiutil'),'create','-volname',title,'-srcfolder',image,'-format','UDZO',out/(stem+'.dmg'))
         elif fmt=='msi':
@@ -119,14 +127,21 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
         elif fmt=='exe':
             raise SystemExit('Blocked: verify native offline WiX Burn bootstrapper for this architecture and same MSI payload before enabling. See windows/bundle.wxs.template.')
         elif fmt=='appimage':
-            # appimagetool needs a matching reviewed runtime and a SHA-pinned tool; not acquired here.
             tool=os.environ.get('APPIMAGETOOL');digest=os.environ.get('APPIMAGETOOL_SHA256')
-            if not tool or not digest:raise SystemExit('Set reviewed appimagetool absolute path and SHA256 first')
-            p=pathlib.Path(tool)
-            if not p.is_absolute() or hashlib.sha256(p.read_bytes()).hexdigest()!=digest:raise SystemExit('Invalid appimagetool path or digest')
+            runtime=os.environ.get('APPIMAGETOOL_RUNTIME_FILE');runtime_digest=os.environ.get('APPIMAGETOOL_RUNTIME_SHA256')
+            if not tool or not digest or not runtime or not runtime_digest:raise SystemExit('Hash-pinned native appimagetool and type-2 runtime paths are required')
+            p=pathlib.Path(tool);rt=pathlib.Path(runtime)
+            if not p.is_absolute() or not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest()!=digest:raise SystemExit('Invalid appimagetool path or digest')
+            if not rt.is_absolute() or not rt.is_file() or hashlib.sha256(rt.read_bytes()).hexdigest()!=runtime_digest:raise SystemExit('Invalid AppImage runtime path or digest')
+            check_binary(p,target);check_binary(rt,target)
+            expected_arch='aarch64' if arm else 'x86_64'
+            if os.environ.get('ARCH')!=expected_arch:raise SystemExit('AppImage tool architecture does not match package target')
             appdir=t/'AppDir';linux_tree(appdir,binpath,development_unsigned);(appdir/'AppRun').symlink_to(f'usr/lib/{n}/{n}')
             shutil.copy2(R/'packaging/linux'/(CFG['app_id']+'.desktop'),appdir/(CFG['app_id']+'.desktop'));shutil.copy2(R/'packaging/linux'/(CFG['app_id']+'.svg'),appdir/(CFG['app_id']+'.svg'))
-            call(p,'--appimage-extract-and-run',appdir,out/(stem+'.AppImage'))
+            runtime_notices=appdir/'usr/share/doc'/n;runtime_notices.mkdir(parents=True,exist_ok=True)
+            shutil.copy2(R/'packaging/appimage/type2-runtime-LICENSE.txt',runtime_notices/'APPIMAGE_RUNTIME_LICENSE.txt')
+            shutil.copy2(R/'packaging/appimage/NOTICE.md',runtime_notices/'APPIMAGE_RUNTIME_NOTICE.md')
+            call(p,'--appimage-extract-and-run','--runtime-file',str(rt),appdir,out/(stem+'.AppImage'))
         elif fmt=='flatpak':
             raise SystemExit('Blocked: generate reviewed Cargo vendor source and pinned runtime commits, then use flatpak-builder with packaging/flatpak/manifest.yml.template.')
         else:raise SystemExit('Unknown format')
