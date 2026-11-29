@@ -1148,8 +1148,8 @@ mod tests {
         let nested_time = filetime::FileTime::from_unix_time(1_700_000_020, 222_000_000);
         let empty_time = filetime::FileTime::from_unix_time(1_700_000_030, 333_000_000);
         filetime::set_file_mtime(&source, root_time).unwrap();
-        filetime::set_file_mtime(&source.join("nested"), nested_time).unwrap();
-        filetime::set_file_mtime(&source.join("nested/empty"), empty_time).unwrap();
+        filetime::set_file_mtime(source.join("nested"), nested_time).unwrap();
+        filetime::set_file_mtime(source.join("nested/empty"), empty_time).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1374,8 +1374,8 @@ mod tests {
         let destination = temp.path().join("restricted");
         fs::create_dir_all(destination.join("nested")).unwrap();
         fs::write(destination.join("nested/data.bin"), b"partial restore").unwrap();
-        fs::set_permissions(destination.join("nested"), fs::Permissions::from_mode(0)).unwrap();
-        fs::set_permissions(&destination, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(destination.join("nested"), fs::Permissions::from_mode(0o0)).unwrap();
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0o0)).unwrap();
 
         cleanup_restore_destination(&destination);
 
