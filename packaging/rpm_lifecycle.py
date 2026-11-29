@@ -191,10 +191,13 @@ def main() -> int:
         gui_log = args.evidence / "gui.log"
         result = run(["xvfb-run", "-a", "timeout", "--signal=TERM", "--kill-after=5s", "12s", installed_binary],
                     env=env, output=gui_log.open("w", encoding="utf-8"), check=False)
+        gui_output = gui_log.read_text(encoding="utf-8", errors="replace")
         if result.returncode not in (0, 124, 143):
-            raise RuntimeError(f"Xvfb GUI launch returned {result.returncode}; see {gui_log}")
-        if re.search(r"panicked at|thread .* panicked|panic occurred", gui_log.read_text(encoding="utf-8", errors="replace"), re.I):
-            raise RuntimeError("GUI launch panicked")
+            raise RuntimeError(
+                f"Xvfb GUI launch returned {result.returncode}; captured output:\n{gui_output[-16_000:]}"
+            )
+        if re.search(r"panicked at|thread .* panicked|panic occurred", gui_output, re.I):
+            raise RuntimeError(f"GUI launch panicked; captured output:\n{gui_output[-16_000:]}")
 
         run(["rpm", "--root", root, "--dbpath", rpmdb, "-U", "--nodeps", rpm2])
         installed_version = run(["rpm", "--root", root, "--dbpath", rpmdb, "-q", "--qf", "%{VERSION}-%{RELEASE}", APP]).stdout
