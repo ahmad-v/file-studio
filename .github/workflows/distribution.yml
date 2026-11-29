@@ -1,9 +1,6 @@
 name: Distribution preview
 
 on:
-  push:
-    branches:
-      - codex/unsigned-deb-lifecycle
   workflow_dispatch:
     inputs:
       mode:
@@ -103,7 +100,7 @@ jobs:
           compression-level: 0
 
   deb-lifecycle:
-    if: inputs.mode == 'linux-deb-lifecycle' || github.event_name == 'push'
+    if: inputs.mode == 'linux-deb-lifecycle'
     name: Native DEB lifecycle (${{ matrix.target }})
     concurrency:
       group: package-lifecycle-${{ github.workflow }}-${{ github.ref }}-${{ matrix.target }}
