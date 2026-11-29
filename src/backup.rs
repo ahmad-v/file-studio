@@ -14,7 +14,7 @@ use std::{
 };
 
 const FORMAT: &str = "file-studio-backup";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MANIFEST_NAME: &str = "_file_studio_backup/manifest.json";
 const PAYLOAD_PREFIX: &str = "payload/";
 const MAX_ARCHIVE: u64 = 160 * 1024 * 1024;
@@ -38,6 +38,12 @@ enum EntryKind {
 struct BackupManifest {
     format: String,
     schema_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_modified_unix_seconds: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_modified_nanoseconds: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_unix_mode: Option<u32>,
     entries: Vec<ManifestEntry>,
 }
 
@@ -52,8 +58,8 @@ struct ManifestEntry {
     modified_unix_seconds: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     modified_nanoseconds: Option<u32>,
-    /// Unix rwx bits for regular files only. Setuid/setgid/sticky bits are
-    /// intentionally never captured or restored.
+    /// Unix rwx bits for regular files and directories. Setuid/setgid/sticky
+    /// bits are intentionally never captured or restored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unix_mode: Option<u32>,
 }
@@ -83,6 +89,9 @@ struct RestoreEntry {
 
 struct RestorePlan {
     schema_version: u32,
+    root_modified_unix_seconds: Option<i64>,
+    root_modified_nanoseconds: Option<u32>,
+    root_unix_mode: Option<u32>,
     entries: Vec<RestoreEntry>,
     total_bytes: u64,
     files: usize,
@@ -102,6 +111,12 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         return Err(Error::input("Choose a non-symlink directory to back up"));
     }
     let root = fs::canonicalize(input)?;
+    let root_metadata = fs::symlink_metadata(&root)?;
+    if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+        return Err(Error::input("Backup source changed before scanning"));
+    }
+    let root_fields = metadata_fields(&root_metadata);
+    let root_modified = root_metadata.modified().ok();
     let output_parent = output
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -145,9 +160,9 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
                     kind: EntryKind::Directory,
                     bytes: 0,
                     sha256: None,
-                    modified_unix_seconds: None,
-                    modified_nanoseconds: None,
-                    unix_mode: None,
+                    modified_unix_seconds: entry.modified_unix_seconds,
+                    modified_nanoseconds: entry.modified_nanoseconds,
+                    unix_mode: entry.unix_mode,
                 });
                 continue;
             }
@@ -167,7 +182,7 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
             if !opened.is_file()
                 || opened.len() != entry.bytes
                 || opened.modified().ok() != entry.modified
-                || file_metadata_fields(&opened)
+                || metadata_fields(&opened)
                     != (
                         entry.modified_unix_seconds,
                         entry.modified_nanoseconds,
@@ -205,7 +220,7 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
                 || path_after.file_type().is_symlink()
                 || path_after.len() != entry.bytes
                 || path_after.modified().ok() != entry.modified
-                || file_metadata_fields(&path_after)
+                || metadata_fields(&path_after)
                     != (
                         entry.modified_unix_seconds,
                         entry.modified_nanoseconds,
@@ -231,6 +246,9 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         let manifest = BackupManifest {
             format: FORMAT.to_string(),
             schema_version: VERSION,
+            root_modified_unix_seconds: root_fields.0,
+            root_modified_nanoseconds: root_fields.1,
+            root_unix_mode: root_fields.2,
             entries: manifest_entries,
         };
         let encoded = serde_json::to_vec(&manifest)?;
@@ -261,6 +279,16 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
                 "Source tree changed while backup was being created",
             ));
         }
+        let root_after = fs::symlink_metadata(&root)?;
+        if !root_after.is_dir()
+            || root_after.file_type().is_symlink()
+            || root_after.modified().ok() != root_modified
+            || metadata_fields(&root_after) != root_fields
+        {
+            return Err(Error::input(
+                "Source root metadata changed while backup was being created",
+            ));
+        }
         job.check()
     })?;
 
@@ -272,7 +300,7 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         "directories": source_entries.iter().filter(|entry| entry.kind == EntryKind::Directory).count(),
         "uncompressed_bytes": total_bytes,
         "integrity": "SHA-256 per file, recorded in the embedded manifest; not authenticated",
-        "metadata": "Regular-file modification time is preserved; Unix rwx permission bits are preserved on Unix. Ownership, directory permissions, ACLs, extended attributes, hard links, and symlinks are not preserved.",
+        "metadata": "Regular-file and directory modification times are preserved; Unix rwx bits are preserved for regular files and directories on Unix. Ownership, ACLs, extended attributes, hard links, and symlinks are not preserved.",
     }))
 }
 
@@ -396,10 +424,67 @@ pub fn restore(input: &Path, output: &Path, job: &Job) -> Result<Value> {
             output.sync_all()?;
             completed = completed.saturating_add(copied);
         }
-        job.check()
+
+        // Apply directory metadata only after all files have been created.
+        // Deepest-first ordering lets restrictive parent modes be applied last.
+        let mut directories = plan
+            .entries
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Directory)
+            .collect::<Vec<_>>();
+        directories.sort_by_key(|entry| std::cmp::Reverse(entry.path.components().count()));
+        for entry in directories {
+            job.check()?;
+            let target = destination.join(&entry.path);
+            let parent = target
+                .parent()
+                .ok_or_else(|| Error::input("Invalid restore directory path"))?;
+            validate_created_parent(&destination, parent)?;
+            let metadata = fs::symlink_metadata(&target)?;
+            if !metadata.is_dir() || metadata.file_type().is_symlink() {
+                return Err(Error::input(
+                    "Restore directory was replaced or is no longer a directory",
+                ));
+            }
+            if let (Some(seconds), Some(nanoseconds)) =
+                (entry.modified_unix_seconds, entry.modified_nanoseconds)
+            {
+                let mtime = filetime::FileTime::from_unix_time(seconds, nanoseconds);
+                filetime::set_file_mtime(&target, mtime)?;
+            }
+            #[cfg(unix)]
+            if let Some(mode) = entry.unix_mode {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&target, fs::Permissions::from_mode(mode))?;
+            }
+        }
+
+        // The selected root is represented separately from relative entries.
+        // Apply its metadata after its descendants, with the mode last because
+        // it may restrict future access to the restored tree.
+        job.check()?;
+        let root_metadata = fs::symlink_metadata(&destination)?;
+        if !root_metadata.is_dir() || root_metadata.file_type().is_symlink() {
+            return Err(Error::input(
+                "Restore destination was replaced or is no longer a directory",
+            ));
+        }
+        if let (Some(seconds), Some(nanoseconds)) = (
+            plan.root_modified_unix_seconds,
+            plan.root_modified_nanoseconds,
+        ) {
+            let mtime = filetime::FileTime::from_unix_time(seconds, nanoseconds);
+            filetime::set_file_mtime(&destination, mtime)?;
+        }
+        #[cfg(unix)]
+        if let Some(mode) = plan.root_unix_mode {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&destination, fs::Permissions::from_mode(mode))?;
+        }
+        Ok(())
     })();
     if result.is_err() {
-        let _ = fs::remove_dir_all(&destination);
+        cleanup_restore_destination(&destination);
     }
     result?;
     let progress_total = plan.total_bytes.saturating_mul(2);
@@ -424,7 +509,24 @@ pub fn restore(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         } else {
             0
         },
-        "metadata": "Modification time is restored for version 2 entries. Unix regular-file rwx bits are restored on Unix; legacy version 1 backups remain supported without metadata restoration.",
+        "restored_directory_modification_times": plan
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.kind == EntryKind::Directory && entry.modified_unix_seconds.is_some()
+            })
+            .count(),
+        "restored_unix_directory_modes": if cfg!(unix) {
+            plan.entries
+                .iter()
+                .filter(|entry| entry.kind == EntryKind::Directory && entry.unix_mode.is_some())
+                .count()
+        } else {
+            0
+        },
+        "restored_root_modification_time": plan.root_modified_unix_seconds.is_some(),
+        "restored_unix_root_mode": cfg!(unix) && plan.root_unix_mode.is_some(),
+        "metadata": "Modification times are restored for version 2 and 3 entries. Unix rwx bits are restored for files and directories on Unix. Version 3 also restores the selected root directory metadata. Legacy version 1 backups remain supported without metadata restoration.",
         "destination": destination,
     }))
 }
@@ -480,9 +582,15 @@ fn collect_tree(root: &Path, job: &Job) -> Result<Vec<SourceEntry>> {
                     kind: EntryKind::Directory,
                     bytes: 0,
                     modified: metadata.modified().ok(),
-                    modified_unix_seconds: None,
-                    modified_nanoseconds: None,
-                    unix_mode: None,
+                    modified_unix_seconds: {
+                        let time = filetime::FileTime::from_last_modification_time(&metadata);
+                        Some(time.unix_seconds())
+                    },
+                    modified_nanoseconds: {
+                        let time = filetime::FileTime::from_last_modification_time(&metadata);
+                        Some(time.nanoseconds())
+                    },
+                    unix_mode: unix_file_mode(&metadata),
                 });
                 stack.push((path, depth + 1));
             } else if metadata.is_file() {
@@ -513,7 +621,7 @@ fn collect_tree(root: &Path, job: &Job) -> Result<Vec<SourceEntry>> {
     Ok(result)
 }
 
-fn file_metadata_fields(metadata: &fs::Metadata) -> (Option<i64>, Option<u32>, Option<u32>) {
+fn metadata_fields(metadata: &fs::Metadata) -> (Option<i64>, Option<u32>, Option<u32>) {
     let time = filetime::FileTime::from_last_modification_time(metadata);
     (
         Some(time.unix_seconds()),
@@ -626,6 +734,24 @@ fn plan_archive<R: Read + std::io::Seek>(
             "Backup manifest entry limit exceeded",
         ));
     }
+    if manifest.schema_version < 3
+        && (manifest.root_modified_unix_seconds.is_some()
+            || manifest.root_modified_nanoseconds.is_some()
+            || manifest.root_unix_mode.is_some())
+    {
+        return Err(Error::input(
+            "Legacy backup schema contains unsupported root metadata",
+        ));
+    }
+    validate_metadata_fields(
+        manifest.root_modified_unix_seconds,
+        manifest.root_modified_nanoseconds,
+        manifest.root_unix_mode,
+        "Backup root",
+    )?;
+    let root_modified_unix_seconds = manifest.root_modified_unix_seconds;
+    let root_modified_nanoseconds = manifest.root_modified_nanoseconds;
+    let root_unix_mode = manifest.root_unix_mode;
 
     let mut records = HashMap::with_capacity(manifest.entries.len());
     let mut total_bytes = 0u64;
@@ -663,14 +789,16 @@ fn plan_archive<R: Read + std::io::Seek>(
                 if entry.bytes != 0 || entry.sha256.is_some() {
                     return Err(Error::input("Backup directory record contains file data"));
                 }
-                if entry.modified_unix_seconds.is_some()
-                    || entry.modified_nanoseconds.is_some()
-                    || entry.unix_mode.is_some()
+                if manifest.schema_version < 3
+                    && (entry.modified_unix_seconds.is_some()
+                        || entry.modified_nanoseconds.is_some()
+                        || entry.unix_mode.is_some())
                 {
                     return Err(Error::input(
-                        "Backup directory record contains unsupported metadata",
+                        "Legacy backup directory contains unsupported metadata",
                     ));
                 }
+                validate_metadata(&entry)?;
                 directories += 1;
             }
         }
@@ -718,9 +846,9 @@ fn plan_archive<R: Read + std::io::Seek>(
                 kind: EntryKind::Directory,
                 bytes: 0,
                 sha256: None,
-                modified_unix_seconds: None,
-                modified_nanoseconds: None,
-                unix_mode: None,
+                modified_unix_seconds: record.modified_unix_seconds,
+                modified_nanoseconds: record.modified_nanoseconds,
+                unix_mode: record.unix_mode,
             });
             continue;
         }
@@ -766,6 +894,9 @@ fn plan_archive<R: Read + std::io::Seek>(
     }
     Ok(RestorePlan {
         schema_version: manifest.schema_version,
+        root_modified_unix_seconds,
+        root_modified_nanoseconds,
+        root_unix_mode,
         entries,
         total_bytes,
         files,
@@ -803,17 +934,31 @@ fn validate_path_relationships(records: &HashMap<String, ManifestEntry>) -> Resu
 }
 
 fn validate_metadata(entry: &ManifestEntry) -> Result<()> {
-    if entry.modified_unix_seconds.is_some() != entry.modified_nanoseconds.is_some()
-        || entry
-            .modified_nanoseconds
-            .is_some_and(|nanoseconds| nanoseconds >= 1_000_000_000)
+    validate_metadata_fields(
+        entry.modified_unix_seconds,
+        entry.modified_nanoseconds,
+        entry.unix_mode,
+        "Backup entry",
+    )
+}
+
+fn validate_metadata_fields(
+    modified_unix_seconds: Option<i64>,
+    modified_nanoseconds: Option<u32>,
+    unix_mode: Option<u32>,
+    label: &str,
+) -> Result<()> {
+    if modified_unix_seconds.is_some() != modified_nanoseconds.is_some()
+        || modified_nanoseconds.is_some_and(|nanoseconds| nanoseconds >= 1_000_000_000)
     {
-        return Err(Error::input(
-            "Backup file has invalid modification time metadata",
-        ));
+        return Err(Error::input(format!(
+            "{label} has invalid modification time metadata"
+        )));
     }
-    if entry.unix_mode.is_some_and(|mode| mode & !0o777 != 0) {
-        return Err(Error::input("Backup file has unsafe Unix permission bits"));
+    if unix_mode.is_some_and(|mode| mode & !0o777 != 0) {
+        return Err(Error::input(format!(
+            "{label} has unsafe Unix permission bits"
+        )));
     }
     Ok(())
 }
@@ -851,6 +996,34 @@ fn validate_created_parent(root: &Path, parent: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn cleanup_restore_destination(destination: &Path) {
+    #[cfg(unix)]
+    fn make_directories_removable(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+
+        let Ok(metadata) = fs::symlink_metadata(path) else {
+            return;
+        };
+        if metadata.file_type().is_symlink() || !metadata.is_dir() {
+            return;
+        }
+        // Directory modes are applied only after payload publication. If a
+        // later metadata operation fails, restore owner traversal/write access
+        // so rollback can remove the private destination tree.
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+        let Ok(children) = fs::read_dir(path) else {
+            return;
+        };
+        for child in children.flatten() {
+            make_directories_removable(&child.path());
+        }
+    }
+
+    #[cfg(unix)]
+    make_directories_removable(destination);
+    let _ = fs::remove_dir_all(destination);
 }
 
 #[cfg(test)]
@@ -963,6 +1136,83 @@ mod tests {
     }
 
     #[test]
+    fn backup_restore_preserves_directory_and_root_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let backup = temp.path().join("source.fsbackup");
+        let restored = temp.path().join("restored");
+        fs::create_dir_all(source.join("nested/empty")).unwrap();
+        fs::write(source.join("nested/data.txt"), b"directory metadata").unwrap();
+
+        let root_time = filetime::FileTime::from_unix_time(1_700_000_010, 111_000_000);
+        let nested_time = filetime::FileTime::from_unix_time(1_700_000_020, 222_000_000);
+        let empty_time = filetime::FileTime::from_unix_time(1_700_000_030, 333_000_000);
+        filetime::set_file_mtime(&source, root_time).unwrap();
+        filetime::set_file_mtime(&source.join("nested"), nested_time).unwrap();
+        filetime::set_file_mtime(&source.join("nested/empty"), empty_time).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&source, fs::Permissions::from_mode(0o751)).unwrap();
+            fs::set_permissions(
+                source.join("nested"),
+                fs::Permissions::from_mode(0o750),
+            )
+            .unwrap();
+            fs::set_permissions(
+                source.join("nested/empty"),
+                fs::Permissions::from_mode(0o555),
+            )
+            .unwrap();
+        }
+
+        create(&source, &backup, &Job::new()).unwrap();
+        let report = restore(&backup, &restored, &Job::new()).unwrap();
+        assert_eq!(
+            filetime::FileTime::from_last_modification_time(&fs::metadata(&restored).unwrap()),
+            root_time
+        );
+        assert_eq!(
+            filetime::FileTime::from_last_modification_time(
+                &fs::metadata(restored.join("nested")).unwrap()
+            ),
+            nested_time
+        );
+        assert_eq!(
+            filetime::FileTime::from_last_modification_time(
+                &fs::metadata(restored.join("nested/empty")).unwrap()
+            ),
+            empty_time
+        );
+        assert_eq!(fs::read(restored.join("nested/data.txt")).unwrap(), b"directory metadata");
+        assert_eq!(report["restored_directory_modification_times"], 2);
+        assert_eq!(report["restored_root_modification_time"], true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(&restored).unwrap().permissions().mode() & 0o777, 0o751);
+            assert_eq!(
+                fs::metadata(restored.join("nested"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o750
+            );
+            assert_eq!(
+                fs::metadata(restored.join("nested/empty"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o555
+            );
+            assert_eq!(report["restored_unix_directory_modes"], 2);
+            assert_eq!(report["restored_unix_root_mode"], true);
+        }
+    }
+
+    #[test]
     fn restores_legacy_version_one_backups_without_metadata() {
         let temp = tempfile::tempdir().unwrap();
         let backup = temp.path().join("legacy.fsbackup");
@@ -999,6 +1249,60 @@ mod tests {
     }
 
     #[test]
+    fn restores_legacy_version_two_files_without_directory_metadata() {
+        let temp = tempfile::tempdir().unwrap();
+        let backup = temp.path().join("legacy-v2.fsbackup");
+        let restored = temp.path().join("restored");
+        let payload = b"legacy schema two";
+        let expected_time = filetime::FileTime::from_unix_time(1_700_000_040, 444_000_000);
+        let manifest = json!({
+            "format": FORMAT,
+            "schema_version": 2,
+            "entries": [
+                {
+                    "path": "nested",
+                    "kind": "directory",
+                    "bytes": 0,
+                    "sha256": null,
+                },
+                {
+                    "path": "nested/legacy.txt",
+                    "kind": "file",
+                    "bytes": payload.len(),
+                    "sha256": format!("{:x}", Sha256::digest(payload)),
+                    "modified_unix_seconds": expected_time.unix_seconds(),
+                    "modified_nanoseconds": expected_time.nanoseconds(),
+                    "unix_mode": 0o640,
+                }
+            ]
+        });
+        let file = File::create(&backup).unwrap();
+        let mut archive = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        archive.add_directory("payload/nested/", options).unwrap();
+        archive
+            .start_file("payload/nested/legacy.txt", options)
+            .unwrap();
+        archive.write_all(payload).unwrap();
+        archive.start_file(MANIFEST_NAME, options).unwrap();
+        archive
+            .write_all(&serde_json::to_vec(&manifest).unwrap())
+            .unwrap();
+        archive.finish().unwrap();
+
+        let report = restore(&backup, &restored, &Job::new()).unwrap();
+        let restored_file = restored.join("nested/legacy.txt");
+        assert_eq!(fs::read(&restored_file).unwrap(), payload);
+        assert_eq!(
+            filetime::FileTime::from_last_modification_time(&fs::metadata(&restored_file).unwrap()),
+            expected_time
+        );
+        assert_eq!(report["schema_version"], 2);
+        assert_eq!(report["restored_directory_modification_times"], 0);
+        assert_eq!(report["restored_root_modification_time"], false);
+    }
+
+    #[test]
     fn rejects_out_of_range_backup_file_metadata() {
         let mut entry = ManifestEntry {
             path: "file.txt".into(),
@@ -1013,6 +1317,15 @@ mod tests {
         entry.modified_nanoseconds = Some(0);
         entry.unix_mode = Some(0o4755);
         assert!(validate_metadata(&entry).is_err());
+
+        entry.path = "nested".into();
+        entry.kind = EntryKind::Directory;
+        entry.bytes = 0;
+        entry.sha256 = None;
+        entry.modified_nanoseconds = Some(0);
+        entry.unix_mode = Some(0o1755);
+        assert!(validate_metadata(&entry).is_err());
+        assert!(validate_metadata_fields(None, Some(0), None, "Backup root").is_err());
     }
 
     #[test]
@@ -1050,10 +1363,34 @@ mod tests {
         assert!(!destination.exists());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn rollback_can_remove_restrictively_restored_directories() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let destination = temp.path().join("restricted");
+        fs::create_dir_all(destination.join("nested")).unwrap();
+        fs::write(destination.join("nested/data.bin"), b"partial restore").unwrap();
+        fs::set_permissions(
+            destination.join("nested"),
+            fs::Permissions::from_mode(0),
+        )
+        .unwrap();
+        fs::set_permissions(&destination, fs::Permissions::from_mode(0)).unwrap();
+
+        cleanup_restore_destination(&destination);
+
+        assert!(!destination.exists());
+    }
+
     fn write_path_escape_archive(path: &Path) {
         let manifest = BackupManifest {
             format: FORMAT.into(),
             schema_version: VERSION,
+            root_modified_unix_seconds: None,
+            root_modified_nanoseconds: None,
+            root_unix_mode: None,
             entries: vec![ManifestEntry {
                 path: "../escape.txt".into(),
                 kind: EntryKind::File,
