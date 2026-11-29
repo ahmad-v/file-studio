@@ -68,6 +68,41 @@ def macos_bundle_versions(value):
         raise SystemExit(f'Package version cannot be represented in Info.plist: {value}')
     return short, short
 
+def windows_msi_version(value):
+    """Map a SemVer release core to MSI's three numeric version fields.
+
+    MSI cannot represent SemVer prerelease/build identifiers. Internal upgrade
+    lifecycle tests pass explicit increasing numeric versions (for example
+    0.1.0 then 0.1.1); normal alpha package versions use their numeric core.
+    """
+    core = value.split('+', 1)[0].split('~', 1)[0]
+    parts = core.split('.')
+    if len(parts) != 3 or any(not p.isdigit() or int(p) > 65535 for p in parts):
+        raise SystemExit(f'Version cannot be represented by MSI: {value}')
+    return '.'.join(str(int(p)) for p in parts)
+
+def windows_bundle_version(value):
+    """Produce Burn's four-part numeric version from an MSI-compatible version."""
+    return windows_msi_version(value) + '.0'
+
+def rtf_license(text):
+    """Encode the repository's license text as a self-contained Unicode RTF."""
+    pieces=[]
+    for char in text:
+        if char == '\\': pieces.append(r'\\')
+        elif char == '{': pieces.append(r'\{')
+        elif char == '}': pieces.append(r'\}')
+        elif char == '\n': pieces.append(r'\par ')
+        elif char == '\r': continue
+        elif ord(char) < 128: pieces.append(char)
+        else:
+            encoded=char.encode('utf-16-le')
+            units=[int.from_bytes(encoded[i:i+2], 'little') for i in range(0,len(encoded),2)]
+            for unit in units:
+                signed=unit if unit < 0x8000 else unit-0x10000
+                pieces.append(f'\\u{signed}?')
+    return r'{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\f0\fs18 ' + ''.join(pieces) + '}'
+
 def build(fmt,target,binpath,out,version,development_unsigned=False):
     n,title,ver=CFG['name'],CFG['title'],version;arm=target.startswith('aarch64');stem=f'{n}-{ver}-{target}'
     with tempfile.TemporaryDirectory(prefix='studio-package-') as tmp:
@@ -122,10 +157,30 @@ def build(fmt,target,binpath,out,version,development_unsigned=False):
             call(need('codesign'),'--force','--sign','-',app);call('codesign','--verify','--strict',app)
             image=t/'image';image.mkdir();shutil.move(app,image/app.name);(image/'Applications').symlink_to('/Applications');call(need('hdiutil'),'create','-volname',title,'-srcfolder',image,'-format','UDZO',out/(stem+'.dmg'))
         elif fmt=='msi':
-            # WiX v4+ must be installed and reviewed separately. Stable product family GUID is provisional.
-            source=R/'packaging/windows/product.wxs';call(need('wix'),'build','-arch','arm64' if arm else 'x64','-d',f'Payload={tree}','-d',f'Executable={binpath.name}','-o',out/(stem+'.msi'),source)
+            source=R/'packaging/windows/product.wxs'
+            args=[need('wix'),'build','-arch','arm64' if arm else 'x64',
+                '-d',f'Payload={tree}','-d',f'Executable={binpath.name}',
+                '-d',f'ProductName={title}','-d','Manufacturer=Localwright Development (unapproved)',
+                '-d',f'ProductVersion={windows_msi_version(ver)}','-d',f'AppFolder={n}',
+                '-o',out/(stem+'.msi'),source]
+            call(*args)
         elif fmt=='exe':
-            raise SystemExit('Blocked: verify native offline WiX Burn bootstrapper for this architecture and same MSI payload before enabling. See windows/bundle.wxs.template.')
+            wix=need('wix');is_arm='arm64' if arm else 'x64'
+            msi=out/(stem+'.msi')
+            call(wix,'build','-arch',is_arm,'-d',f'Payload={tree}','-d',f'Executable={binpath.name}',
+                '-d',f'ProductName={title}','-d','Manufacturer=Localwright Development (unapproved)',
+                '-d',f'ProductVersion={windows_msi_version(ver)}','-d',f'AppFolder={n}',
+                '-o',msi,R/'packaging/windows/product.wxs')
+            license_path=t/'license.rtf'
+            license_source=R/'LICENSE'
+            if not license_source.is_file(): raise SystemExit('Repository license is required for the offline installer UI')
+            license_path.write_text(rtf_license(license_source.read_text(encoding='utf-8',errors='replace')),encoding='ascii')
+            bundle_args=[wix,'build','-arch',is_arm,'-ext','WixToolset.Bal.wixext',
+                '-d',f'ProductName={title}','-d','Manufacturer=Localwright Development (unapproved)',
+                '-d',f'BundleVersion={windows_bundle_version(ver)}','-d',f'MsiPath={msi}',
+                '-d',f'LicenseRtf={license_path}','-o',out/(stem+'-setup.exe'),
+                R/'packaging/windows/bundle.wxs.template']
+            call(*bundle_args)
         elif fmt=='appimage':
             tool=os.environ.get('APPIMAGETOOL');digest=os.environ.get('APPIMAGETOOL_SHA256')
             runtime=os.environ.get('APPIMAGETOOL_RUNTIME_FILE');runtime_digest=os.environ.get('APPIMAGETOOL_RUNTIME_SHA256')
