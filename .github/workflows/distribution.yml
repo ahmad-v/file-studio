@@ -46,7 +46,7 @@ defaults:
     shell: bash
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.mode || github.event_name }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.mode || github.event_name }}-${{ inputs.package_family || 'all' }}-${{ inputs.source_run_id || 'latest' }}
   cancel-in-progress: true
 
 jobs:
