@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Experimental packaging only. Runs on the native build host, never inside the studio."""
-import argparse, hashlib, json, os, pathlib, platform, plistlib, shutil, subprocess, tempfile, zipfile
+import argparse, hashlib, json, os, pathlib, platform, plistlib, re, shutil, subprocess, tempfile, zipfile
 R=pathlib.Path(__file__).resolve().parents[1]
 CFG=json.loads((R/'packaging/config.json').read_text())
 TARGETS={x['target']:x for x in CFG['targets']}
@@ -31,17 +31,22 @@ def check_binary(path,target):
         else:
             if header[:4]!=b'\xcf\xfa\xed\xfe' or int.from_bytes(header[4:8],'little')!=0x0100000c: raise SystemExit('Not native ARM64 Mach-O')
 
-def payload(dest,binpath):
+def payload(dest,binpath,development_unsigned=False):
     dest.mkdir(parents=True,exist_ok=True);shutil.copy2(binpath,dest/binpath.name)
     for p in ('README.md','LICENSE','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md','CITATION.cff'):
         shutil.copy2(R/p,dest/p)
     shutil.copy2(R/'docs/MANUAL.md',dest/'MANUAL.md')
     shutil.copy2(R/'docs/capabilities.json',dest/'capabilities.json')
     # No private engines are enabled in baseline builds, including Speech optional ASR.
-    (dest/'PAYLOAD_STATUS.txt').write_text('UNVERIFIED DEVELOPMENT ARTIFACT. No private model or engine pack included. Not for release.\n')
+    status='UNSIGNED INTERNAL DEVELOPMENT PACKAGE. Package identity remains provisional and unapproved.\n' if development_unsigned else 'UNVERIFIED DEVELOPMENT ARTIFACT. No private model or engine pack included. Not for release.\n'
+    (dest/'PAYLOAD_STATUS.txt').write_text(status+'No private model or engine pack included. Not for release.\n')
+    (dest/'PROVISIONAL_PACKAGE_IDENTITY.txt').write_text(f"{CFG['app_id']} is a provisional package identifier; ownership and release identity have not been approved.\n")
 
-def linux_tree(root,binpath):
-    n=CFG['name'];d=root/'usr/lib'/n;payload(d,binpath)
+def linux_tree(root,binpath,development_unsigned=False):
+    n=CFG['name'];d=root/'usr/lib'/n;payload(d,binpath,development_unsigned)
+    docs=root/'usr/share/doc'/n;docs.mkdir(parents=True,exist_ok=True)
+    for name in ('LICENSE','LICENSE-MIT','LICENSE-APACHE','THIRD_PARTY_NOTICES.md'):
+        shutil.copy2(R/name,docs/name)
     (root/'usr/bin').mkdir(parents=True,exist_ok=True);(root/'usr/bin'/n).symlink_to(f'../lib/{n}/{n}')
     for relative,src in [('usr/share/applications',CFG['app_id']+'.desktop'),('usr/share/metainfo',CFG['app_id']+'.metainfo.xml'),('usr/share/icons/hicolor/scalable/apps',CFG['app_id']+'.svg')]:
         dest=root/relative;dest.mkdir(parents=True,exist_ok=True);shutil.copy2(R/'packaging/linux'/src,dest/src)
@@ -51,31 +56,33 @@ def linux_tree(root,binpath):
             path.chmod(0o755 if path.is_dir() else 0o644)
     (d/binpath.name).chmod(0o755)
 
-def build(fmt,target,binpath,out):
-    n,title,ver=CFG['name'],CFG['title'],CFG['package_version'];arm=target.startswith('aarch64');stem=f'{n}-{ver}-{target}'
+def build(fmt,target,binpath,out,version,development_unsigned=False):
+    n,title,ver=CFG['name'],CFG['title'],version;arm=target.startswith('aarch64');stem=f'{n}-{ver}-{target}'
     with tempfile.TemporaryDirectory(prefix='studio-package-') as tmp:
-        t=pathlib.Path(tmp);tree=t/'payload';payload(tree,binpath)
+        t=pathlib.Path(tmp);tree=t/'payload';payload(tree,binpath,development_unsigned)
         if fmt=='zip':
             dest=out/(stem+'-portable.zip')
             with zipfile.ZipFile(dest,'x',zipfile.ZIP_DEFLATED) as z:
                 for p in sorted(tree.rglob('*')):
                     if p.is_file():z.write(p,arcname=f'{n}/{p.relative_to(tree).as_posix()}')
         elif fmt=='deb':
-            root=t/'deb';linux_tree(root,binpath);control=root/'DEBIAN';control.mkdir()
+            root=t/'deb';linux_tree(root,binpath,development_unsigned);control=root/'DEBIAN';control.mkdir()
             control.chmod(0o755)
-            (control/'control').write_text(f'Package: {n}\nVersion: {ver}\nArchitecture: {"arm64" if arm else "amd64"}\nMaintainer: {CFG["maintainer"]}\nSection: utils\nPriority: optional\nDepends: libc6, libgcc-s1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1\nDescription: {title} experimental development package\n')
+            maintainer=CFG.get('maintainer') or ('Localwright Development Team <packages@localwright.invalid>' if development_unsigned else None)
+            if not maintainer:raise SystemExit('Maintainer is not approved')
+            (control/'control').write_text(f'Package: {n}\nVersion: {ver}\nArchitecture: {"arm64" if arm else "amd64"}\nMaintainer: {maintainer}\nSection: utils\nPriority: optional\nDepends: libc6, libgcc-s1, libxkbcommon0, libwayland-client0, libx11-6, libfontconfig1\nDescription: {title} experimental development package\n')
             (control/'control').chmod(0o644)
             call(need('dpkg-deb'),'--root-owner-group','--build',root,out/(stem+'.deb'))
         elif fmt=='rpm':
-            root=t/'rpm';linux_tree(root,binpath);top=t/'rpmbuild'
+            root=t/'rpm';linux_tree(root,binpath,development_unsigned);top=t/'rpmbuild'
             for sub in ('BUILD','BUILDROOT','RPMS','SOURCES','SPECS','SRPMS'):(top/sub).mkdir(parents=True)
-            source=top/'SPECS'/f'{n}.spec';source.write_text(f'Name: {n}\nVersion: {ver.split("~")[0]}\nRelease: 0.1.alpha1\nSummary: {title} development snapshot\nLicense: MIT OR Apache-2.0\nAutoReqProv: yes\n%description\nExperimental, unverified.\n%install\nmkdir -p %{{buildroot}}\ncp -a "{root}/." %{{buildroot}}/\n%files\n/usr/lib/{n}\n/usr/bin/{n}\n/usr/share/applications/{CFG["app_id"]}.desktop\n/usr/share/metainfo/{CFG["app_id"]}.metainfo.xml\n/usr/share/icons/hicolor/scalable/apps/{CFG["app_id"]}.svg\n')
+            source=top/'SPECS'/f'{n}.spec';source.write_text(f'Name: {n}\nVersion: {ver.split("~")[0]}\nRelease: 0.1.alpha1\nSummary: {title} development snapshot\nLicense: MIT OR Apache-2.0\nAutoReqProv: yes\n%description\nExperimental, unverified.\n%install\nmkdir -p %{{buildroot}}\ncp -a "{root}/." %{{buildroot}}/\n%files\n/usr/lib/{n}\n/usr/share/doc/{n}\n/usr/bin/{n}\n/usr/share/applications/{CFG["app_id"]}.desktop\n/usr/share/metainfo/{CFG["app_id"]}.metainfo.xml\n/usr/share/icons/hicolor/scalable/apps/{CFG["app_id"]}.svg\n')
             call(need('rpmbuild'),'--define',f'_topdir {top}','--target','aarch64' if arm else 'x86_64','-bb',source)
             rpms=list((top/'RPMS').rglob('*.rpm'))
             if len(rpms)!=1:raise SystemExit('Unexpected RPM outputs')
             shutil.copy2(rpms[0],out/rpms[0].name)
         elif fmt=='dmg':
-            app=t/(title+'.app');mac=app/'Contents/MacOS';mac.mkdir(parents=True);shutil.copy2(binpath,mac/n);resources=app/'Contents/Resources';payload(resources,binpath);(resources/binpath.name).unlink()
+            app=t/(title+'.app');mac=app/'Contents/MacOS';mac.mkdir(parents=True);shutil.copy2(binpath,mac/n);resources=app/'Contents/Resources';payload(resources,binpath,development_unsigned);(resources/binpath.name).unlink()
             with (app/'Contents/Info.plist').open('wb') as f:plistlib.dump({'CFBundleIdentifier':CFG['app_id'],'CFBundleName':title,'CFBundleExecutable':n,'CFBundlePackageType':'APPL','CFBundleVersion':'1','CFBundleShortVersionString':'0.1.0','LSArchitecturePriority':['arm64'],'NSHighResolutionCapable':True},f)
             call(need('codesign'),'--force','--sign','-',app);call('codesign','--verify','--strict',app)
             image=t/'image';image.mkdir();shutil.move(app,image/app.name);(image/'Applications').symlink_to('/Applications');call(need('hdiutil'),'create','-volname',title,'-srcfolder',image,'-format','UDZO',out/(stem+'.dmg'))
@@ -90,7 +97,7 @@ def build(fmt,target,binpath,out):
             if not tool or not digest:raise SystemExit('Set reviewed appimagetool absolute path and SHA256 first')
             p=pathlib.Path(tool)
             if not p.is_absolute() or hashlib.sha256(p.read_bytes()).hexdigest()!=digest:raise SystemExit('Invalid appimagetool path or digest')
-            appdir=t/'AppDir';linux_tree(appdir,binpath);(appdir/'AppRun').symlink_to(f'usr/lib/{n}/{n}')
+            appdir=t/'AppDir';linux_tree(appdir,binpath,development_unsigned);(appdir/'AppRun').symlink_to(f'usr/lib/{n}/{n}')
             shutil.copy2(R/'packaging/linux'/(CFG['app_id']+'.desktop'),appdir/(CFG['app_id']+'.desktop'));shutil.copy2(R/'packaging/linux'/(CFG['app_id']+'.svg'),appdir/(CFG['app_id']+'.svg'))
             call(p,'--appimage-extract-and-run',appdir,out/(stem+'.AppImage'))
         elif fmt=='flatpak':
@@ -98,15 +105,28 @@ def build(fmt,target,binpath,out):
         else:raise SystemExit('Unknown format')
 
 def main():
-    a=argparse.ArgumentParser();a.add_argument('--target',choices=TARGETS,required=True);a.add_argument('--format',required=True);a.add_argument('--binary',type=pathlib.Path);args=a.parse_args();target=args.target;validate_host(target)
+    a=argparse.ArgumentParser(description=__doc__)
+    a.add_argument('--target',choices=TARGETS,required=True)
+    a.add_argument('--format',required=True)
+    a.add_argument('--binary',type=pathlib.Path)
+    a.add_argument('--development-unsigned',action='store_true',help='Build an internal unsigned package while keeping the configured identity unapproved.')
+    a.add_argument('--package-version',help='Override the package version for isolated upgrade-lifecycle testing.')
+    a.add_argument('--output-dir',type=pathlib.Path,help='Output directory below dist/ (must not already exist).')
+    args=a.parse_args();target=args.target;validate_host(target)
     if not (R/'Cargo.lock').is_file():raise SystemExit('Reviewed Cargo.lock required')
-    if not CFG.get('approved_identity') or not CFG.get('maintainer'):raise SystemExit('Set reviewed package identity and maintainer in config before packaging (all IDs provisional)')
+    if not args.development_unsigned and (not CFG.get('approved_identity') or not CFG.get('maintainer')):raise SystemExit('Set reviewed package identity and maintainer in config before packaging (all IDs provisional)')
+    version=args.package_version or CFG['package_version']
+    if not re.fullmatch(r'[0-9][A-Za-z0-9.+:~-]*',version):raise SystemExit('Invalid package version')
     ext='.exe' if 'windows' in target else '';binary=args.binary or R/'target'/target/'release'/(CFG['name']+ext)
     if not binary.is_file():raise SystemExit('Build locked payload first')
     check_binary(binary,target);formats=TARGETS[target]['formats'];requested=TARGETS[target]['baseline'] if args.format=='baseline' else [args.format]
     if any(f not in formats for f in requested):raise SystemExit('Format not valid for target')
-    out=R/'dist'/target;out.mkdir(parents=True,exist_ok=False)
-    for fmt in requested:build(fmt,target,binary,out)
+    out=(args.output_dir or pathlib.Path('dist')/target)
+    if not out.is_absolute():out=R/out
+    out=out.resolve();dist=(R/'dist').resolve()
+    if out==dist or dist not in out.parents:raise SystemExit('Output directory must be a child of dist/')
+    out.mkdir(parents=True,exist_ok=False)
+    for fmt in requested:build(fmt,target,binary,out,version,args.development_unsigned)
     with (out/'SHA256SUMS').open('w') as f:
         for p in sorted(out.iterdir()):
             if p.is_file() and p.name!='SHA256SUMS':f.write(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n')

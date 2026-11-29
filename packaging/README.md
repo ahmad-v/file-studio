@@ -1,6 +1,6 @@
 # Packaging preparation
 
-The target matrix retains all 15 combinations. The installable formats in this matrix still require device validation. This is an unsigned development payload. The experimental driver checks native host and executable architecture, requires Cargo.lock and refuses packaging until the maintainer approves the candidate application identity in config.json. It does not itself prove that a lockfile, dependencies or output are safe.
+The target matrix retains all 15 combinations. The experimental driver checks native host and executable architecture and requires Cargo.lock. The configured package path still requires approved identity and maintainer metadata. The `--development-unsigned` path is limited to internal unsigned testing, leaves identity approval unchanged, and stamps the provisional identity into the package. Native DEB lifecycle workflows test package installation, upgrade, removal, application launch, dependencies and user-data preservation on Linux x64 and ARM64; generated packages remain development artifacts and are not release packages. Baseline payloads include no private engine or model assets, so this package test does not establish offline engine acceptance.
 
 | Recipe | Status |
 |---|---|
