@@ -145,14 +145,16 @@ def gui_smoke(executable: Path, env: dict[str, str], log: Path) -> None:
 
 def block_application_network(executable: Path, display_name: str) -> tuple[str | None, list[str]]:
     """Try a narrow outbound block; report lack of runner privilege without hiding it."""
+    executable = executable.resolve(strict=True)
     env = os.environ.copy()
     env["LW_PORTABLE_FIREWALL_RULE"] = display_name
     env["LW_PORTABLE_EXECUTABLE"] = str(executable)
     powershell = (
         "$ErrorActionPreference='Stop'; "
+        "$program = (Get-Item -LiteralPath $env:LW_PORTABLE_EXECUTABLE -ErrorAction Stop).FullName; "
         "New-NetFirewallRule -DisplayName $env:LW_PORTABLE_FIREWALL_RULE "
-        "-Direction Outbound -Program $env:LW_PORTABLE_EXECUTABLE "
-        "-Action Block -Profile Any | Out-Null"
+        "-Direction Outbound -Program $program -Action Block "
+        "-Profile Domain,Private,Public -Enabled True | Out-Null"
     )
     attempts: list[str] = []
     result = subprocess.run(
@@ -165,7 +167,7 @@ def block_application_network(executable: Path, display_name: str) -> tuple[str 
 
     result = subprocess.run(
         ["netsh", "advfirewall", "firewall", "add", "rule", f"name={display_name}",
-         "dir=out", "action=block", f"program={executable}", "enable=yes", "profile=any"],
+         "dir=out", "action=block", f'program="{executable}"', "enable=yes", "profile=any"],
         env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
     )
     if result.returncode == 0:
