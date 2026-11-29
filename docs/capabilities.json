@@ -421,7 +421,7 @@
     },
     {
       "operation": "par2-recover",
-      "description": "Verify and repair damaged or missing files into a new no-overwrite destination",
+      "description": "Verify the complete set and restore it to a new no-overwrite destination, copying intact members and reconstructing damaged or missing files",
       "status": "implemented-unverified",
       "targets": [
         "x86_64-unknown-linux-gnu"

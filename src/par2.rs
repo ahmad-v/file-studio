@@ -356,6 +356,21 @@ pub fn recover_to_new_directory(
             fs::create_dir_all(parent)?;
         }
     }
+
+    // Repair engines usually emit only files that needed reconstruction. A
+    // recovery destination is a complete restored set, so first stage copies
+    // of every source member that verification marked intact. The complete
+    // staging tree is verified again below to catch source races or bad repair
+    // output before anything is published.
+    for file in &report.files {
+        job.check()?;
+        if matches!(file.status, FileStatus::Ok) {
+            let source = safe_recovery_path(source_dir, &file.name)?;
+            let target = safe_recovery_path(stage.path(), &file.name)?;
+            copy_new_file(&source, &target, job)?;
+        }
+    }
+
     let plan = repair::repair(
         &set,
         &report,
@@ -368,6 +383,17 @@ pub fn recover_to_new_directory(
     .map_err(|error| Error::engine(format!("PAR2 recovery failed: {error}")))?;
     job.check()?;
 
+    let staged_report = verify::verify_with_progress(&set, stage.path(), |progress| {
+        job.progress(progress.slices_done as u64, progress.total_slices as u64);
+    })
+    .map_err(|error| Error::engine(format!("Could not verify staged PAR2 recovery: {error}")))?;
+    job.check()?;
+    if !staged_report.is_ok() {
+        return Err(Error::engine(
+            "PAR2 recovery staging did not produce a complete verified set",
+        ));
+    }
+
     // Atomic create_dir rejects an existing path, including a dangling symlink.
     fs::create_dir(destination).map_err(|error| {
         Error::input(format!(
@@ -376,10 +402,10 @@ pub fn recover_to_new_directory(
     })?;
     let mut published = Vec::new();
     let publish_result = (|| -> Result<()> {
-        for repaired in &plan.repaired_files {
+        for entry in &set.files {
             job.check()?;
-            let source = safe_recovery_path(stage.path(), &repaired.name)?;
-            let target = safe_recovery_path(destination, &repaired.name)?;
+            let source = safe_recovery_path(stage.path(), &entry.name)?;
+            let target = safe_recovery_path(destination, &entry.name)?;
             copy_new_file(&source, &target, job)?;
             published.push(target);
         }
@@ -396,8 +422,7 @@ pub fn recover_to_new_directory(
         }
         remove_empty_recovery_directories(
             destination,
-            &plan
-                .repaired_files
+            &set.files
                 .iter()
                 .map(|file| file.name.clone())
                 .collect::<Vec<_>>(),
@@ -405,15 +430,26 @@ pub fn recover_to_new_directory(
         return Err(error);
     }
 
+    let repaired_by_name = plan
+        .repaired_files
+        .iter()
+        .map(|file| (file.name.as_str(), file))
+        .collect::<std::collections::HashMap<_, _>>();
+
     Ok(json!({
         "schema_version": 1,
         "status": "recovered",
-        "files": plan.repaired_files.iter().map(|file| json!({
-            "name": file.name,
-            "bytes": fs::metadata(destination.join(&file.name)).map(|m| m.len()).unwrap_or(0),
-            "slices_repaired": file.slices_repaired,
-            "verified": file.verified,
-        })).collect::<Vec<_>>(),
+        "files": set.files.iter().map(|file| {
+            let repaired = repaired_by_name.get(file.name.as_str());
+            json!({
+                "name": file.name,
+                "bytes": file.length,
+                "slices_repaired": repaired.map(|entry| entry.slices_repaired).unwrap_or(0),
+                "verified": true,
+                "source_status": if repaired.is_some() { "recovered" } else { "copied_verified" },
+            })
+        })
+        .collect::<Vec<_>>(),
         "destination": destination,
         "warning": "PAR2 verifies repaired blocks against the recovery-set checksums. The recovery set does not authenticate who created it.",
     }))
@@ -885,6 +921,17 @@ mod tests {
         let recovered =
             recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).unwrap();
         assert_eq!(recovered["status"], "recovered");
+        let restored_members = recovered["files"].as_array().unwrap();
+        assert_eq!(restored_members.len(), originals.len());
+        assert!(restored_members.iter().any(|file| {
+            file["name"] == "alpha.bin" && file["source_status"] == "copied_verified"
+        }));
+        assert!(restored_members
+            .iter()
+            .any(|file| { file["name"] == "beta.bin" && file["source_status"] == "recovered" }));
+        assert!(restored_members
+            .iter()
+            .any(|file| { file["name"] == "gamma.bin" && file["source_status"] == "recovered" }));
         for (name, bytes) in &originals {
             assert_eq!(
                 fs::read(destination.join(name)).unwrap().as_slice(),
@@ -900,6 +947,37 @@ mod tests {
         assert_ne!(damaged_source_beta.as_slice(), originals[1].1.as_slice());
         assert!(!source_dir.join("gamma.bin").exists());
         assert!(recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).is_err());
+    }
+
+    #[test]
+    fn insufficient_recovery_leaves_sources_and_destination_untouched() {
+        let root = tempfile::tempdir().unwrap();
+        let source_dir = root.path().join("source");
+        let set_dir = root.path().join("parity");
+        fs::create_dir(&source_dir).unwrap();
+        fs::create_dir(&set_dir).unwrap();
+        let original = (0usize..256 * 1024)
+            .map(|index| (index.wrapping_mul(53) % 251) as u8)
+            .collect::<Vec<_>>();
+        fs::write(source_dir.join("sample.bin"), &original).unwrap();
+        let created =
+            create_for_file(&source_dir.join("sample.bin"), &set_dir, "1", &Job::new()).unwrap();
+        let index = PathBuf::from(created["index"].as_str().unwrap());
+        fs::remove_file(source_dir.join("sample.bin")).unwrap();
+
+        let destination = root.path().join("must-not-be-created");
+        assert!(recover_to_new_directory(&index, &source_dir, &destination, &Job::new()).is_err());
+        assert!(!destination.exists());
+        assert!(!source_dir.join("sample.bin").exists());
+        assert!(!root
+            .path()
+            .read_dir()
+            .unwrap()
+            .filter_map(std::result::Result::ok)
+            .any(|entry| entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".file-studio-par2-")));
     }
 
     #[test]
