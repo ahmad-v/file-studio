@@ -5,7 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from appimage_lifecycle import has_external_network_syscall, resolve_lifecycle_paths
+from appimage_lifecycle import gui_startup_error, has_external_network_syscall, resolve_lifecycle_paths
 
 
 class AppImageLifecycleTests(unittest.TestCase):
@@ -29,6 +29,14 @@ class AppImageLifecycleTests(unittest.TestCase):
             trace = evidence / "help-network.trace"
             subprocess.run([sys.executable, "-c", "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('ok')", str(trace)], cwd=child_cwd, check=True)
             self.assertEqual(trace.read_text(), "ok")
+
+    def test_gui_failure_includes_captured_stderr_tail(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            log = Path(temporary) / "gui.log"
+            log.write_text("renderer initialization failed\n", encoding="utf-8")
+            message = gui_startup_error(log, 101)
+        self.assertIn("startup (101)", message)
+        self.assertIn("renderer initialization failed", message)
 
     def test_network_trace_detects_inet_sockets_and_connects(self):
         self.assertTrue(has_external_network_syscall('socket(AF_INET, SOCK_STREAM, IPPROTO_TCP) = 3'))
