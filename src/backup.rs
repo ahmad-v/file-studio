@@ -1154,11 +1154,7 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&source, fs::Permissions::from_mode(0o751)).unwrap();
-            fs::set_permissions(
-                source.join("nested"),
-                fs::Permissions::from_mode(0o750),
-            )
-            .unwrap();
+            fs::set_permissions(source.join("nested"), fs::Permissions::from_mode(0o750)).unwrap();
             fs::set_permissions(
                 source.join("nested/empty"),
                 fs::Permissions::from_mode(0o555),
@@ -1184,13 +1180,19 @@ mod tests {
             ),
             empty_time
         );
-        assert_eq!(fs::read(restored.join("nested/data.txt")).unwrap(), b"directory metadata");
+        assert_eq!(
+            fs::read(restored.join("nested/data.txt")).unwrap(),
+            b"directory metadata"
+        );
         assert_eq!(report["restored_directory_modification_times"], 2);
         assert_eq!(report["restored_root_modification_time"], true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&restored).unwrap().permissions().mode() & 0o777, 0o751);
+            assert_eq!(
+                fs::metadata(&restored).unwrap().permissions().mode() & 0o777,
+                0o751
+            );
             assert_eq!(
                 fs::metadata(restored.join("nested"))
                     .unwrap()
@@ -1372,11 +1374,7 @@ mod tests {
         let destination = temp.path().join("restricted");
         fs::create_dir_all(destination.join("nested")).unwrap();
         fs::write(destination.join("nested/data.bin"), b"partial restore").unwrap();
-        fs::set_permissions(
-            destination.join("nested"),
-            fs::Permissions::from_mode(0),
-        )
-        .unwrap();
+        fs::set_permissions(destination.join("nested"), fs::Permissions::from_mode(0)).unwrap();
         fs::set_permissions(&destination, fs::Permissions::from_mode(0)).unwrap();
 
         cleanup_restore_destination(&destination);
