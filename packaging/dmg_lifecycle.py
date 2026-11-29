@@ -42,6 +42,16 @@ def validate_info_plist(info: dict[str, object]) -> None:
         raise RuntimeError("Info.plist versions do not match the package configuration")
 
 
+def collect_bundle_evidence(app: Path) -> tuple[str, int]:
+    """Capture bundle notices and size before the mounted DMG is detached."""
+    resources = app / "Contents" / "Resources"
+    notices = resources / "THIRD_PARTY_NOTICES.md"
+    if not notices.is_file() or notices.stat().st_size == 0:
+        raise RuntimeError("application bundle is missing third-party notices")
+    bundle_bytes = sum(path.stat().st_size for path in app.rglob("*") if path.is_file())
+    return notices.read_text(encoding="utf-8"), bundle_bytes
+
+
 def verify_bundle(app: Path, target: str) -> tuple[Path, dict[str, object]]:
     executable_name = CFG["name"]
     executable = app / "Contents" / "MacOS" / executable_name
@@ -108,6 +118,7 @@ def main() -> int:
         installed.parent.mkdir()
         shutil.copytree(app, installed, symlinks=True)
         executable, details = verify_bundle(installed, args.target)
+        notice_text, bundle_bytes = collect_bundle_evidence(installed)
 
         help_result = call([str(executable), "--cli", "--help"], env=env)
         if "Usage: --cli OP INPUT OUTPUT PARAMETER" not in help_result.stdout:
@@ -156,7 +167,7 @@ def main() -> int:
             "image": image.name,
             "image_sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
             "compressed_bytes": image.stat().st_size,
-            "application_bundle_bytes": sum(p.stat().st_size for p in app.rglob("*") if p.is_file()),
+            "application_bundle_bytes": bundle_bytes,
             "mount": "passed",
             "disk_image_integrity": "passed (hdiutil verify)",
             "bundle_validation": details,
@@ -176,8 +187,7 @@ def main() -> int:
                             "No Developer ID signing, notarization, Gatekeeper acceptance, settings persistence, or network isolation test."],
         }
         (args.evidence / "lifecycle.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
-        (args.evidence / "THIRD_PARTY_NOTICES.md").write_text(
-            (app / "Contents" / "Resources" / "THIRD_PARTY_NOTICES.md").read_text(encoding="utf-8"), encoding="utf-8")
+        (args.evidence / "THIRD_PARTY_NOTICES.md").write_text(notice_text, encoding="utf-8")
     return 0
 
 
