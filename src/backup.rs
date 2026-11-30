@@ -362,6 +362,9 @@ pub fn restore(input: &Path, output: &Path, job: &Job) -> Result<Value> {
     let archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
         .map_err(|error| Error::input(format!("Invalid backup archive: {error}")))?;
     let plan = plan_archive(archive, job, true)?;
+    // Validation can take a long time. Honor cancellation at the boundary
+    // before reserving the user-selected destination.
+    job.check()?;
 
     if output.file_name().is_none() {
         return Err(Error::input("Choose a new restore destination directory"));
@@ -1150,6 +1153,69 @@ mod tests {
             (0..128u8).collect::<Vec<_>>()
         );
         assert!(restore(&backup, &restored, &Job::new()).is_err());
+    }
+
+    #[test]
+    fn cancelled_restore_removes_partial_destination_and_preserves_sources() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let backup = temp.path().join("source.fsbackup");
+        let restored = temp.path().join("cancelled-restore");
+        fs::create_dir(&source).unwrap();
+
+        // Four maximum-sized files keep the restore pass active long enough
+        // to exercise cancellation after destination creation. Repeated data
+        // keeps the fixture archive compact while still testing the full
+        // decompression and hash path.
+        let payload = vec![0x5a; 32 * 1024 * 1024];
+        for index in 0..4 {
+            fs::write(source.join(format!("part-{index}.bin")), &payload).unwrap();
+        }
+        create(&source, &backup, &Job::new()).unwrap();
+
+        let job = Job::new();
+        let watcher_job = job.clone();
+        let finished = Arc::new(AtomicBool::new(false));
+        let watcher_finished = Arc::clone(&finished);
+        let cancellation_observed = Arc::new(AtomicBool::new(false));
+        let watcher_observed = Arc::clone(&cancellation_observed);
+        let watcher = std::thread::spawn(move || {
+            while !watcher_finished.load(Ordering::Acquire) {
+                // The verification pass reports at most 0.5. A value above
+                // that boundary means restore has started writing its output.
+                if watcher_job
+                    .fraction()
+                    .is_some_and(|fraction| fraction > 0.500_01)
+                {
+                    watcher_job.cancel();
+                    watcher_observed.store(true, Ordering::Release);
+                    return;
+                }
+                std::thread::yield_now();
+            }
+        });
+
+        let result = restore(&backup, &restored, &job);
+        finished.store(true, Ordering::Release);
+        watcher.join().unwrap();
+
+        assert!(cancellation_observed.load(Ordering::Acquire));
+        assert!(result.is_err());
+        assert!(
+            !restored.exists(),
+            "partial restore destination must be removed"
+        );
+        for index in 0..4 {
+            assert_eq!(
+                fs::read(source.join(format!("part-{index}.bin"))).unwrap(),
+                payload
+            );
+        }
     }
 
     #[test]
