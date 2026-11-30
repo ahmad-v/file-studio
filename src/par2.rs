@@ -1156,26 +1156,23 @@ mod tests {
         fs::remove_file(&second).unwrap();
 
         let destination = root.path().join("restored");
-        let report = recover_to_new_directory(
-            &external_index,
-            &source,
-            &destination,
-            &Job::new(),
-        )
-        .unwrap();
+        let report =
+            recover_to_new_directory(&external_index, &source, &destination, &Job::new()).unwrap();
         assert_eq!(report["status"], "recovered");
-        assert_eq!(fs::read(destination.join("nested/deeper/report.bin")).unwrap(), first_bytes);
-        assert_eq!(fs::read(destination.join("other/report.bin")).unwrap(), second_bytes);
+        assert_eq!(
+            fs::read(destination.join("nested/deeper/report.bin")).unwrap(),
+            first_bytes
+        );
+        assert_eq!(
+            fs::read(destination.join("other/report.bin")).unwrap(),
+            second_bytes
+        );
         let restored_check = verify_set(&external_index, &destination, &Job::new()).unwrap();
         assert!(restored_check["valid"].as_bool().unwrap());
         assert_ne!(fs::read(&first).unwrap(), first_bytes);
         assert!(!second.exists());
-        assert!(recover_to_new_directory(
-            &external_index,
-            &source,
-            &destination,
-            &Job::new()
-        )
-        .is_err());
+        assert!(
+            recover_to_new_directory(&external_index, &source, &destination, &Job::new()).is_err()
+        );
     }
 }
