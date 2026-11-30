@@ -285,9 +285,9 @@ fn decode_text(bytes: &[u8]) -> Result<Option<String>> {
             .map_err(|_| Error::input("ID3v2 text frame is not valid UTF-8"))?
             .to_owned(),
         1 | 2 => {
-            let bytes = if encoding == 1 && content.starts_with(&[0xff, 0xfe]) {
-                &content[2..]
-            } else if encoding == 1 && content.starts_with(&[0xfe, 0xff]) {
+            let bytes = if encoding == 1
+                && (content.starts_with(&[0xff, 0xfe]) || content.starts_with(&[0xfe, 0xff]))
+            {
                 &content[2..]
             } else if encoding == 1 {
                 return Err(Error::input(
