@@ -240,6 +240,12 @@ fn parse_apev2(file: &mut File, end: u64, job: &Job) -> Result<Option<ApeV2>> {
             .filter(|end| *end <= items_end)
             .ok_or_else(|| Error::input("APEv2 item exceeds its tag"))?;
         let key = String::from_utf8(key).map_err(|_| Error::input("APEv2 key is not ASCII"))?;
+        if ["ID3", "TAG", "OGGS", "MP+"]
+            .iter()
+            .any(|reserved| key.eq_ignore_ascii_case(reserved))
+        {
+            return Err(Error::input("APEv2 item uses a reserved key"));
+        }
         let value_type = (item_flags >> 1) & 0x3;
         if value_type == 3 {
             return Err(Error::input("APEv2 item uses a reserved value type"));
@@ -725,6 +731,13 @@ mod tests {
         let mut bytes = fixture();
         let id3v1 = bytes.split_off(bytes.len() - 128);
         append_ape(&mut bytes, &ape_item("Title", &[0xff], 0), 1, false);
+        bytes.extend(id3v1);
+        fs::write(&source, &bytes).unwrap();
+        assert!(process(&source, None, &Job::new()).is_err());
+
+        let mut bytes = fixture();
+        let id3v1 = bytes.split_off(bytes.len() - 128);
+        append_ape(&mut bytes, &ape_item("MP+", b"reserved", 0), 1, false);
         bytes.extend(id3v1);
         fs::write(&source, &bytes).unwrap();
         assert!(process(&source, None, &Job::new()).is_err());
