@@ -4,6 +4,7 @@ mod catalog;
 pub mod catalogue_workspace;
 mod encryption;
 mod exif_metadata;
+mod flac_metadata;
 mod gzip_archive;
 mod jpeg_metadata;
 mod office_metadata;
@@ -43,6 +44,8 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "office-strip-metadata", label: "Remove Office package properties", hint: "Create a new .docx, .xlsx, or .pptx with recognized docProps properties emptied. ZIP payloads are bounded; custom XML, document comments, tracked revisions, and embedded metadata are outside this cleanup." },
     Operation { id: "wav-metadata", label: "Inspect WAV metadata", hint: "Inspect bounded RIFF/WAVE LIST/INFO and Broadcast Wave bext fields without decoding audio. Other metadata chunks are reported as outside this operation. Optional JSON output." },
     Operation { id: "wav-strip-metadata", label: "Remove supported WAV metadata", hint: "Create a new .wav with RIFF LIST/INFO and Broadcast Wave bext chunks removed. Other metadata chunks remain; the audio data chunk is preserved byte-for-byte. Existing files are never overwritten." },
+    Operation { id: "flac-metadata", label: "Inspect FLAC metadata", hint: "Inspect bounded Vorbis comments and count picture blocks in a FLAC file. Other metadata blocks are retained and not interpreted." },
+    Operation { id: "flac-strip-metadata", label: "Remove supported FLAC metadata", hint: "Create a new .flac with Vorbis comment and embedded picture blocks removed. Audio frames and other metadata blocks are copied; this is selective cleanup, not a guarantee of anonymity." },
     Operation { id: "exif-metadata", label: "Inspect EXIF fields", hint: "Read bounded EXIF fields from supported JPEG, TIFF, HEIF/HEIC/AVIF, PNG or WebP files. GPS and device fields can be sensitive. Optional JSON output." },
     Operation {
         id: "hex-preview",
@@ -1206,6 +1209,15 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
             ..Outcome::default()
         });
     }
+    if r.operation == "flac-strip-metadata" {
+        let report = flac_metadata::process(&r.input, Some(&r.output), &j)?;
+        return Ok(Outcome {
+            preview: serde_json::to_string_pretty(&report)?,
+            written: Some(r.output),
+            warnings: vec!["Removed FLAC Vorbis comment and picture blocks only. Other metadata blocks, filesystem attributes, and information encoded in audio frames remain. The source was preserved; this selective operation is not a guarantee of anonymity.".into()],
+            ..Outcome::default()
+        });
+    }
     if r.operation == "office-strip-metadata" {
         let report = office_metadata::sanitize(&r.input, &r.output, &j)?;
         return Ok(Outcome {
@@ -1415,6 +1427,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         "jpeg-metadata" => jpeg_metadata::process(&r.input, None, &j)?,
         "office-metadata" => office_metadata::inspect(&r.input, &j)?,
         "wav-metadata" => wave_metadata::process(&r.input, None, &j)?,
+        "flac-metadata" => flac_metadata::process(&r.input, None, &j)?,
         "exif-metadata" => exif_metadata::inspect(&r.input, &j)?,
         "backup-verify" => backup::verify(&r.input, &j)?,
         "jpeg-strip-metadata" => {

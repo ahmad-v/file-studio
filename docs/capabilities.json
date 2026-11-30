@@ -144,6 +144,20 @@
       "fixture_status": "Synthetic copy-on-write, source preservation, audio chunk retention, collision, and malformed-container fixtures added; hosted verification pending"
     },
     {
+      "operation": "flac-metadata",
+      "description": "Bounded inspection of FLAC Vorbis comments and embedded picture block counts without decoding audio frames",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic UTF-8 comment and block-boundary fixtures added; hosted verification pending"
+    },
+    {
+      "operation": "flac-strip-metadata",
+      "description": "Copy-on-write removal of Vorbis comment and picture blocks while streaming STREAMINFO, other metadata and audio frames unchanged",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic source-preservation, retained audio/unknown blocks, collision and malformed-container fixtures added; hosted verification pending"
+    },
+    {
       "operation": "hex-preview",
       "description": "Bounded file window with hex and printable ASCII",
       "status": "implemented-unverified",
