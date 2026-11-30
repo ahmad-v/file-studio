@@ -68,6 +68,7 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "manifest-create", label: "Create checksum manifest", hint: "Create a versioned SHA-256 manifest for regular files below a directory. Choose a new .json output." },
     Operation { id: "manifest-verify", label: "Verify checksum manifest", hint: "Input a manifest JSON and enter its directory root as the parameter. Reports missing, changed and matching files without writing to them." },
     Operation { id: "backup-create", label: "Create versioned directory backup", hint: "Input a directory and choose a new .fsbackup archive. Includes regular files and empty directories; symlinks and special files are rejected. Per-file SHA-256 integrity manifest; version 3 records file, nested-directory and selected-root modification times, plus Unix rwx bits for files and directories." },
+    Operation { id: "backup-preview", label: "Preview directory backup restore", hint: "Input a .fsbackup archive. Fully verifies every payload against its embedded SHA-256 manifest and lists the paths and metadata that would be restored. Does not create files or a destination. The manifest is not authenticated." },
     Operation { id: "backup-verify", label: "Verify directory backup", hint: "Input a .fsbackup archive. Reads every file and checks its SHA-256 against the embedded versioned manifest. Optional JSON report." },
     Operation { id: "backup-restore", label: "Restore directory backup", hint: "Input a verified .fsbackup archive and choose a new destination directory. Existing destinations are never overwritten." },
     Operation {
@@ -1370,6 +1371,14 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
             preview: serde_json::to_string_pretty(&report)?,
             written: Some(r.output),
             warnings: vec!["This backup covers only regular files and empty directories under the selected root. Version 3 preserves file, nested-directory and selected-root modification times, plus Unix rwx bits for files and directories (without privileged bits); schema versions 1 and 2 remain readable. Ownership, ACLs, extended attributes, hard-link relationships and symbolic links are omitted. SHA-256 values do not authenticate a backup whose data and embedded manifest can both be replaced. This is not a system image or disaster-recovery guarantee.".into()],
+            ..Outcome::default()
+        });
+    }
+    if r.operation == "backup-preview" {
+        let report = backup::preview(&r.input, &j)?;
+        return Ok(Outcome {
+            preview: serde_json::to_string_pretty(&report)?,
+            warnings: vec!["This is a verified restore preview only; no destination was created. The embedded SHA-256 manifest is not authenticated and cannot prove who created the archive.".into()],
             ..Outcome::default()
         });
     }
