@@ -158,6 +158,34 @@
       "fixture_status": "Synthetic source-preservation, retained audio/unknown blocks, collision and malformed-container fixtures added; hosted verification pending"
     },
     {
+      "operation": "mp3-metadata",
+      "description": "Bounded ID3v2.3/v2.4 text-frame and ID3v1 inspection with initial MPEG Layer III frame-header validation",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic UTF-8, Latin-1, ID3v1, malformed syncsafe-size, and invalid audio-header fixtures added; hosted verification pending"
+    },
+    {
+      "operation": "mp3-strip-metadata",
+      "description": "Copy-on-write removal of leading ID3v2 and trailing ID3v1 tags while streaming the MPEG audio region byte-for-byte",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic audio-byte preservation, source preservation, collision and malformed-container fixtures added; hosted verification pending"
+    },
+    {
+      "operation": "mp3-metadata",
+      "description": "Bounded ID3v2.3/v2.4 text-frame and ID3v1 inspection with initial MPEG Layer III frame-header validation",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic UTF-8 and Latin-1 text-frame, ID3v1 and malformed syncsafe-size fixtures added; hosted verification pending"
+    },
+    {
+      "operation": "mp3-strip-metadata",
+      "description": "Copy-on-write removal of leading ID3v2 and trailing ID3v1 tags while streaming the MPEG audio region byte-for-byte",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic audio-byte preservation, source preservation, collision and malformed-container fixtures added; hosted verification pending"
+    },
+    {
       "operation": "hex-preview",
       "description": "Bounded file window with hex and printable ASCII",
       "status": "implemented-unverified",
