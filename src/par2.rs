@@ -1092,10 +1092,8 @@ mod tests {
     fn recovers_nested_par2_members_to_safe_new_tree() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("source");
-        let parity = root.path().join("parity");
         fs::create_dir_all(source.join("nested/deeper")).unwrap();
         fs::create_dir_all(source.join("other")).unwrap();
-        fs::create_dir(&parity).unwrap();
 
         let first = source.join("nested/deeper/report.bin");
         let second = source.join("other/report.bin");
@@ -1108,7 +1106,10 @@ mod tests {
         fs::write(&first, &first_bytes).unwrap();
         fs::write(&second, &second_bytes).unwrap();
 
-        let external_index = parity.join("nested-set.par2");
+        // par2cmdline ignores inputs outside the index base path. Keeping the
+        // disposable index beside this fixture preserves the relative member
+        // names recorded in the set.
+        let external_index = source.join("nested-set.par2");
         let created = Command::new("par2")
             .current_dir(&source)
             .args(["create", "-r75"])
