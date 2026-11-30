@@ -69,7 +69,7 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
     if first_audio > audio_end {
         return Err(Error::input("MP3 tags overlap or exceed the file"));
     }
-    validate_audio_header(&mut source, first_audio, trailing_tag_start, job)?;
+    validate_audio_header(&mut source, first_audio, audio_end, job)?;
     let path_after = fs::symlink_metadata(input)?;
     let opened_after = source.metadata()?;
     if path_after.file_type().is_symlink()
