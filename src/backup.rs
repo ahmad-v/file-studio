@@ -319,6 +319,44 @@ pub fn verify(input: &Path, job: &Job) -> Result<Value> {
     }))
 }
 
+/// Fully validate a backup archive and return the bounded restore plan without
+/// creating a destination. This is intentionally a real verification pass, not
+/// a listing of untrusted ZIP headers: every regular-file payload is hashed and
+/// compared with the embedded manifest before it is presented as restorable.
+pub fn preview(input: &Path, job: &Job) -> Result<Value> {
+    let bytes = read_bounded(input, MAX_ARCHIVE)?;
+    let archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|error| Error::input(format!("Invalid backup archive: {error}")))?;
+    let plan = plan_archive(archive, job, false)?;
+    let entries = plan
+        .entries
+        .iter()
+        .map(|entry| {
+            let kind = match entry.kind {
+                EntryKind::File => "file",
+                EntryKind::Directory => "directory",
+            };
+            json!({
+                "path": entry.path,
+                "kind": kind,
+                "bytes": entry.bytes,
+                "modified_unix_seconds": entry.modified_unix_seconds,
+                "unix_mode": entry.unix_mode,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "schema_version": plan.schema_version,
+        "format": FORMAT,
+        "verified": true,
+        "files": plan.files,
+        "directories": plan.directories,
+        "total_bytes": plan.total_bytes,
+        "entries": entries,
+        "metadata": "This preview fully hashes file contents against the embedded manifest. The manifest is not authenticated; ownership, ACLs, extended attributes, hard links and symlinks are not restored.",
+    }))
+}
+
 pub fn restore(input: &Path, output: &Path, job: &Job) -> Result<Value> {
     let bytes = read_bounded(input, MAX_ARCHIVE)?;
     let archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
@@ -1060,6 +1098,23 @@ mod tests {
             serde_json::from_str::<Value>(&created.preview).unwrap()["files"],
             2
         );
+        let preview = super::super::handle(
+            Request {
+                operation: "backup-preview".into(),
+                input: backup.clone(),
+                ..Request::default()
+            },
+            Job::new(),
+        )
+        .unwrap();
+        let preview_json = serde_json::from_str::<Value>(&preview.preview).unwrap();
+        assert_eq!(preview.written, None);
+        assert_eq!(preview_json["verified"], true);
+        assert_eq!(preview_json["files"], 2);
+        assert_eq!(preview_json["directories"], 2);
+        assert_eq!(preview_json["entries"].as_array().unwrap().len(), 4);
+        assert!(!temp.path().join("restore-preview").exists());
+        assert_eq!(fs::read(source.join("alpha.txt")).unwrap(), original);
         let verified = super::super::handle(
             Request {
                 operation: "backup-verify".into(),
@@ -1354,6 +1409,7 @@ mod tests {
         let corrupt = temp.path().join("corrupt.fsbackup");
         fs::write(&corrupt, bytes).unwrap();
         assert!(verify(&corrupt, &Job::new()).is_err());
+        assert!(preview(&corrupt, &Job::new()).is_err());
         let destination = temp.path().join("must-not-appear");
         assert!(restore(&corrupt, &destination, &Job::new()).is_err());
         assert!(!destination.exists());

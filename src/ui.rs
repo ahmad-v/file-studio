@@ -640,6 +640,10 @@ impl StudioUi {
                     self.selected_operation.as_str(),
                     "wav-metadata" | "wav-strip-metadata"
                 );
+                let backup_archive = matches!(
+                    self.selected_operation.as_str(),
+                    "backup-preview" | "backup-verify" | "backup-restore"
+                );
                 return Task::perform(
                     async move {
                         let dialog =
@@ -648,6 +652,8 @@ impl StudioUi {
                             dialog.add_filter("Office Open XML", &["docx", "xlsx", "pptx"])
                         } else if wave_metadata {
                             dialog.add_filter("RIFF/WAVE audio", &["wav"])
+                        } else if backup_archive {
+                            dialog.add_filter("File Studio backup", &["fsbackup"])
                         } else {
                             dialog
                         };
