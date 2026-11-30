@@ -598,6 +598,17 @@ fn validate_new_destination(path: &Path) -> Result<()> {
 }
 
 fn safe_recovery_path(root: &Path, name: &str) -> Result<PathBuf> {
+    let relative = safe_member_relative_path(name)?;
+    Ok(root.join(relative))
+}
+
+fn safe_member_relative_path(name: &str) -> Result<PathBuf> {
+    // Validate the serialized string before `Path` parses it. On Windows a
+    // backslash is a separator and would otherwise be indistinguishable from
+    // a slash-normalized PAR2 member after parsing.
+    if name.contains(['\\', ':', '\0']) {
+        return Err(Error::input("PAR2 set contains an unsafe member path"));
+    }
     let relative = Path::new(name);
     if relative.as_os_str().is_empty()
         || relative.is_absolute()
@@ -612,21 +623,12 @@ fn safe_recovery_path(root: &Path, name: &str) -> Result<PathBuf> {
     // names and components that would be unsafe when moved to another target.
     super::portable_relative(relative)
         .map_err(|_| Error::input("PAR2 set contains an unsafe output path"))?;
-    Ok(root.join(relative))
+    Ok(relative.to_path_buf())
 }
 
 fn validate_source_members(set: &RecoverySet, source_dir: &Path) -> Result<()> {
     for entry in &set.files {
-        let relative = Path::new(&entry.name);
-        if relative.as_os_str().is_empty()
-            || relative.is_absolute()
-            || relative
-                .components()
-                .any(|component| !matches!(component, std::path::Component::Normal(_)))
-        {
-            return Err(Error::input("PAR2 set contains an unsafe source path"));
-        }
-        super::portable_relative(relative)
+        let relative = safe_member_relative_path(&entry.name)
             .map_err(|_| Error::input("PAR2 set contains an unsafe source path"))?;
         let mut current = source_dir.to_path_buf();
         let components = relative.components().collect::<Vec<_>>();
