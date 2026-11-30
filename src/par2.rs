@@ -607,6 +607,11 @@ fn safe_recovery_path(root: &Path, name: &str) -> Result<PathBuf> {
     {
         return Err(Error::input("PAR2 set contains an unsafe output path"));
     }
+    // PAR2 sets are portable across Windows and Unix. Applying the archive
+    // path policy also rejects drive-like names, backslashes, reserved device
+    // names and components that would be unsafe when moved to another target.
+    super::portable_relative(relative)
+        .map_err(|_| Error::input("PAR2 set contains an unsafe output path"))?;
     Ok(root.join(relative))
 }
 
@@ -621,6 +626,8 @@ fn validate_source_members(set: &RecoverySet, source_dir: &Path) -> Result<()> {
         {
             return Err(Error::input("PAR2 set contains an unsafe source path"));
         }
+        super::portable_relative(relative)
+            .map_err(|_| Error::input("PAR2 set contains an unsafe source path"))?;
         let mut current = source_dir.to_path_buf();
         let components = relative.components().collect::<Vec<_>>();
         for (index, component) in components.iter().enumerate() {
@@ -734,7 +741,17 @@ mod tests {
     #[test]
     fn recovery_paths_reject_traversal_and_absolute_names() {
         let root = Path::new("restore");
-        for name in ["../escape", "a/../../escape", "/absolute", "", "."] {
+        for name in [
+            "../escape",
+            "a/../../escape",
+            "/absolute",
+            "C:\\outside.bin",
+            "a\\b.bin",
+            "nested/CON.txt",
+            "bad.",
+            "",
+            ".",
+        ] {
             assert!(safe_recovery_path(root, name).is_err(), "{name}");
         }
         assert_eq!(
@@ -1064,5 +1081,101 @@ mod tests {
             String::from_utf8_lossy(&verified_by_cli.stdout),
             String::from_utf8_lossy(&verified_by_cli.stderr)
         );
+    }
+
+    /// External PAR2 sets may contain relative member paths. Verify that the
+    /// native recovery workflow preserves those paths, handles duplicate
+    /// basenames, rejects links along the selected path, and never modifies
+    /// the damaged/missing source tree.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn recovers_nested_par2_members_to_safe_new_tree() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let parity = root.path().join("parity");
+        fs::create_dir_all(source.join("nested/deeper")).unwrap();
+        fs::create_dir_all(source.join("other")).unwrap();
+        fs::create_dir(&parity).unwrap();
+
+        let first = source.join("nested/deeper/report.bin");
+        let second = source.join("other/report.bin");
+        let first_bytes = (0usize..1024 * 1024)
+            .map(|index| (index.wrapping_mul(31) % 251) as u8)
+            .collect::<Vec<_>>();
+        let second_bytes = (0usize..1024 * 1024)
+            .map(|index| (index.wrapping_mul(47) % 239) as u8)
+            .collect::<Vec<_>>();
+        fs::write(&first, &first_bytes).unwrap();
+        fs::write(&second, &second_bytes).unwrap();
+
+        let external_index = parity.join("nested-set.par2");
+        let created = Command::new("par2")
+            .current_dir(&source)
+            .args(["create", "-r75"])
+            .arg(&external_index)
+            .args(["nested/deeper/report.bin", "other/report.bin"])
+            .output()
+            .expect("Linux CI installs par2cmdline for interoperability tests");
+        assert!(
+            created.status.success(),
+            "par2cmdline could not create nested set: stdout={}, stderr={}",
+            String::from_utf8_lossy(&created.stdout),
+            String::from_utf8_lossy(&created.stderr),
+        );
+        let valid = verify_set(&external_index, &source, &Job::new()).unwrap();
+        assert_eq!(valid["valid"], true);
+        assert!(valid["files"][0]["name"].as_str().unwrap().contains('/'));
+
+        // Symlink traversal on a PAR2 member path must be rejected before the
+        // library opens or writes through the link.
+        #[cfg(unix)]
+        {
+            let external = root.path().join("outside");
+            fs::create_dir(&external).unwrap();
+            fs::write(external.join("report.bin"), b"outside data").unwrap();
+            fs::rename(source.join("nested"), source.join("nested.saved")).unwrap();
+            std::os::unix::fs::symlink(&external, source.join("nested")).unwrap();
+            assert!(verify_set(&external_index, &source, &Job::new()).is_err());
+            let symlink_destination = root.path().join("must-not-follow-link");
+            assert!(recover_to_new_directory(
+                &external_index,
+                &source,
+                &symlink_destination,
+                &Job::new()
+            )
+            .is_err());
+            assert!(!symlink_destination.exists());
+            fs::remove_file(source.join("nested")).unwrap();
+            fs::rename(source.join("nested.saved"), source.join("nested")).unwrap();
+        }
+
+        let mut damaged = OpenOptions::new().write(true).open(&first).unwrap();
+        damaged.seek(SeekFrom::Start(8192)).unwrap();
+        damaged.write_all(b"controlled damage").unwrap();
+        drop(damaged);
+        fs::remove_file(&second).unwrap();
+
+        let destination = root.path().join("restored");
+        let report = recover_to_new_directory(
+            &external_index,
+            &source,
+            &destination,
+            &Job::new(),
+        )
+        .unwrap();
+        assert_eq!(report["status"], "recovered");
+        assert_eq!(fs::read(destination.join("nested/deeper/report.bin")).unwrap(), first_bytes);
+        assert_eq!(fs::read(destination.join("other/report.bin")).unwrap(), second_bytes);
+        let restored_check = verify_set(&external_index, &destination, &Job::new()).unwrap();
+        assert!(restored_check["valid"].as_bool().unwrap());
+        assert_ne!(fs::read(&first).unwrap(), first_bytes);
+        assert!(!second.exists());
+        assert!(recover_to_new_directory(
+            &external_index,
+            &source,
+            &destination,
+            &Job::new()
+        )
+        .is_err());
     }
 }
