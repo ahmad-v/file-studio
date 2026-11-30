@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{Cursor, Read, Write},
+    io::{Cursor, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -141,6 +141,7 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         .ok_or_else(|| Error::new(ErrorKind::Limit, "Backup exceeds the 128 MiB data limit"))?;
     let mut manifest_entries = Vec::with_capacity(source_entries.len());
     let mut completed = 0u64;
+    let mut archive_sha256 = String::new();
     job.progress(0, total_bytes);
 
     write_new(output, |file| {
@@ -263,15 +264,20 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
             .start_file(MANIFEST_NAME, options)
             .map_err(|error| Error::input(format!("Cannot write backup manifest: {error}")))?;
         writer.write_all(&encoded)?;
-        let finished = writer
+        let mut finished = writer
             .finish()
             .map_err(|error| Error::input(format!("Cannot finish backup: {error}")))?;
-        if finished.metadata()?.len() > MAX_ARCHIVE {
+        let archive_bytes = finished.metadata()?.len();
+        if archive_bytes > MAX_ARCHIVE {
             return Err(Error::new(
                 ErrorKind::Limit,
                 "Backup archive exceeds the 160 MiB limit",
             ));
         }
+        // Hash the completed ZIP before write_new publishes it. This gives the
+        // caller a whole-archive digest that can be stored separately; the
+        // embedded per-file manifest remains unsigned and unauthenticated.
+        archive_sha256 = hash_seekable(&mut finished, MAX_ARCHIVE, job)?;
         // A second bounded tree walk catches added/removed files and directories
         // during creation. File contents are also checked by open-file metadata.
         if collect_tree(&root, job)? != source_entries {
@@ -299,13 +305,52 @@ pub fn create(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         "files": source_entries.iter().filter(|entry| entry.kind == EntryKind::File).count(),
         "directories": source_entries.iter().filter(|entry| entry.kind == EntryKind::Directory).count(),
         "uncompressed_bytes": total_bytes,
+        "archive_sha256": archive_sha256,
+        "archive_integrity": "SHA-256 of the complete archive; retain separately in a trusted location to detect later replacement or corruption",
         "integrity": "SHA-256 per file, recorded in the embedded manifest; not authenticated",
         "metadata": "Regular-file and directory modification times are preserved; Unix rwx bits are preserved for regular files and directories on Unix. Ownership, ACLs, extended attributes, hard links, and symlinks are not preserved.",
     }))
 }
 
+/// Hash a bounded seekable archive without materializing another full copy.
+/// Restore and verify operate on a bounded `Cursor`; creation hashes its
+/// private `write_new` temporary before that file is published.
+fn hash_seekable<R: Read + Seek>(reader: &mut R, max_bytes: u64, job: &Job) -> Result<String> {
+    let original_position = reader.stream_position()?;
+    let length = reader.seek(SeekFrom::End(0))?;
+    if length > max_bytes {
+        return Err(Error::new(
+            ErrorKind::Limit,
+            "Backup archive exceeds the 160 MiB limit",
+        ));
+    }
+    reader.seek(SeekFrom::Start(0))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0u8; BUFFER];
+    let mut read_bytes = 0u64;
+    loop {
+        job.check()?;
+        let count = reader.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        read_bytes = read_bytes
+            .checked_add(count as u64)
+            .filter(|read| *read <= max_bytes && *read <= length)
+            .ok_or_else(|| Error::input("Backup archive changed while hashing"))?;
+        hasher.update(&buffer[..count]);
+        job.progress(read_bytes, length);
+    }
+    if read_bytes != length {
+        return Err(Error::input("Backup archive changed while hashing"));
+    }
+    reader.seek(SeekFrom::Start(original_position))?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
 pub fn verify(input: &Path, job: &Job) -> Result<Value> {
     let bytes = read_bounded(input, MAX_ARCHIVE)?;
+    let archive_sha256 = hash_seekable(&mut Cursor::new(bytes.as_slice()), MAX_ARCHIVE, job)?;
     let archive = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|error| Error::input(format!("Invalid backup archive: {error}")))?;
     let plan = plan_archive(archive, job, false)?;
@@ -315,6 +360,8 @@ pub fn verify(input: &Path, job: &Job) -> Result<Value> {
         "verified_files": plan.files,
         "verified_directories": plan.directories,
         "verified_bytes": plan.total_bytes,
+        "archive_sha256": archive_sha256,
+        "archive_integrity": "SHA-256 of the complete archive; retain separately in a trusted location to detect later replacement or corruption",
         "integrity": "SHA-256 values match the embedded manifest; manifest is not authenticated",
     }))
 }
@@ -325,6 +372,7 @@ pub fn verify(input: &Path, job: &Job) -> Result<Value> {
 /// compared with the embedded manifest before it is presented as restorable.
 pub fn preview(input: &Path, job: &Job) -> Result<Value> {
     let bytes = read_bounded(input, MAX_ARCHIVE)?;
+    let archive_sha256 = hash_seekable(&mut Cursor::new(bytes.as_slice()), MAX_ARCHIVE, job)?;
     let archive = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|error| Error::input(format!("Invalid backup archive: {error}")))?;
     let plan = plan_archive(archive, job, false)?;
@@ -352,6 +400,8 @@ pub fn preview(input: &Path, job: &Job) -> Result<Value> {
         "files": plan.files,
         "directories": plan.directories,
         "total_bytes": plan.total_bytes,
+        "archive_sha256": archive_sha256,
+        "archive_integrity": "SHA-256 of the complete archive; retain separately in a trusted location to detect later replacement or corruption",
         "entries": entries,
         "metadata": "This preview fully hashes file contents against the embedded manifest. The manifest is not authenticated; ownership, ACLs, extended attributes, hard links and symlinks are not restored.",
     }))
@@ -359,6 +409,7 @@ pub fn preview(input: &Path, job: &Job) -> Result<Value> {
 
 pub fn restore(input: &Path, output: &Path, job: &Job) -> Result<Value> {
     let bytes = read_bounded(input, MAX_ARCHIVE)?;
+    let archive_sha256 = hash_seekable(&mut Cursor::new(bytes.as_slice()), MAX_ARCHIVE, job)?;
     let archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice()))
         .map_err(|error| Error::input(format!("Invalid backup archive: {error}")))?;
     let plan = plan_archive(archive, job, true)?;
@@ -535,6 +586,7 @@ pub fn restore(input: &Path, output: &Path, job: &Job) -> Result<Value> {
         "restored_files": plan.files,
         "restored_directories": plan.directories,
         "restored_bytes": plan.total_bytes,
+        "archive_sha256": archive_sha256,
         "restored_file_modification_times": plan
             .entries
             .iter()
@@ -1096,6 +1148,10 @@ mod tests {
             Job::new(),
         )
         .unwrap();
+        let independent_archive_sha256 =
+            format!("{:x}", Sha256::digest(fs::read(&backup).unwrap()));
+        let created_json: Value = serde_json::from_str(&created.preview).unwrap();
+        assert_eq!(created_json["archive_sha256"], independent_archive_sha256);
         assert_eq!(created.written.as_ref(), Some(&backup));
         assert_eq!(
             serde_json::from_str::<Value>(&created.preview).unwrap()["files"],
@@ -1113,6 +1169,7 @@ mod tests {
         let preview_json = serde_json::from_str::<Value>(&preview.preview).unwrap();
         assert_eq!(preview.written, None);
         assert_eq!(preview_json["verified"], true);
+        assert_eq!(preview_json["archive_sha256"], independent_archive_sha256);
         assert_eq!(preview_json["files"], 2);
         assert_eq!(preview_json["directories"], 2);
         assert_eq!(preview_json["entries"].as_array().unwrap().len(), 4);
@@ -1127,6 +1184,10 @@ mod tests {
             Job::new(),
         )
         .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&verified.preview).unwrap()["archive_sha256"],
+            independent_archive_sha256
+        );
         assert_eq!(
             serde_json::from_str::<Value>(&verified.preview).unwrap()["verified_files"],
             2
@@ -1145,6 +1206,10 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&restored_report.preview).unwrap()["restored_files"],
             2
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&restored_report.preview).unwrap()["archive_sha256"],
+            independent_archive_sha256
         );
         assert_eq!(fs::read(restored.join("alpha.txt")).unwrap(), original);
         assert!(restored.join("nested/empty").is_dir());

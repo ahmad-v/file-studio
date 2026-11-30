@@ -67,9 +67,9 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "par2-recover", label: "Recover files with PAR2", hint: "Input a .par2 index, enter the source directory as the parameter, and choose a new destination directory. Portable nested member paths are preserved; symlinked path components and non-portable names are rejected. The new destination contains the complete verified set: intact files are copied, while damaged or missing files are reconstructed. Originals are read-only and never overwritten. The engine is not interruptible during repair; cancellation is checked before repair and during safe output publication." },
     Operation { id: "manifest-create", label: "Create checksum manifest", hint: "Create a versioned SHA-256 manifest for regular files below a directory. Choose a new .json output." },
     Operation { id: "manifest-verify", label: "Verify checksum manifest", hint: "Input a manifest JSON and enter its directory root as the parameter. Reports missing, changed and matching files without writing to them." },
-    Operation { id: "backup-create", label: "Create versioned directory backup", hint: "Input a directory and choose a new .fsbackup archive. Includes regular files and empty directories; symlinks and special files are rejected. Per-file SHA-256 integrity manifest; version 3 records file, nested-directory and selected-root modification times, plus Unix rwx bits for files and directories." },
-    Operation { id: "backup-preview", label: "Preview directory backup restore", hint: "Input a .fsbackup archive. Fully verifies every payload against its embedded SHA-256 manifest and lists the paths and metadata that would be restored. Does not create files or a destination. The manifest is not authenticated." },
-    Operation { id: "backup-verify", label: "Verify directory backup", hint: "Input a .fsbackup archive. Reads every file and checks its SHA-256 against the embedded versioned manifest. Optional JSON report." },
+    Operation { id: "backup-create", label: "Create versioned directory backup", hint: "Input a directory and choose a new .fsbackup archive. Includes regular files and empty directories; symlinks and special files are rejected. Reports a whole-archive SHA-256 for separate safekeeping plus a per-file SHA-256 manifest; version 3 records file, nested-directory and selected-root modification times, plus Unix rwx bits for files and directories." },
+    Operation { id: "backup-preview", label: "Preview directory backup restore", hint: "Input a .fsbackup archive. Fully verifies every payload against its embedded SHA-256 manifest, reports the complete archive SHA-256, and lists the paths and metadata that would be restored. Does not create files or a destination. Keep the digest separately if you need later replacement detection." },
+    Operation { id: "backup-verify", label: "Verify directory backup", hint: "Input a .fsbackup archive. Reads every file and checks its SHA-256 against the embedded versioned manifest, and reports the whole-archive SHA-256. Keep that digest separately in a trusted location to detect later archive replacement. Optional JSON report." },
     Operation { id: "backup-restore", label: "Restore directory backup", hint: "Input a verified .fsbackup archive and choose a new destination directory. Existing destinations are never overwritten." },
     Operation {
         id: "zip-list",
@@ -1370,7 +1370,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         return Ok(Outcome {
             preview: serde_json::to_string_pretty(&report)?,
             written: Some(r.output),
-            warnings: vec!["This backup covers only regular files and empty directories under the selected root. Version 3 preserves file, nested-directory and selected-root modification times, plus Unix rwx bits for files and directories (without privileged bits); schema versions 1 and 2 remain readable. Ownership, ACLs, extended attributes, hard-link relationships and symbolic links are omitted. SHA-256 values do not authenticate a backup whose data and embedded manifest can both be replaced. This is not a system image or disaster-recovery guarantee.".into()],
+            warnings: vec!["This backup covers only regular files and empty directories under the selected root. Version 3 preserves file, nested-directory and selected-root modification times, plus Unix rwx bits for files and directories (without privileged bits); schema versions 1 and 2 remain readable. Ownership, ACLs, extended attributes, hard-link relationships and symbolic links are omitted. The reported whole-archive SHA-256 detects later changes only when you retain it separately in a trusted location; it is not a signature. The embedded manifest is not authenticated. This is not a system image or disaster-recovery guarantee.".into()],
             ..Outcome::default()
         });
     }
@@ -1378,7 +1378,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         let report = backup::preview(&r.input, &j)?;
         return Ok(Outcome {
             preview: serde_json::to_string_pretty(&report)?,
-            warnings: vec!["This is a verified restore preview only; no destination was created. The embedded SHA-256 manifest is not authenticated and cannot prove who created the archive.".into()],
+            warnings: vec!["This is a verified restore preview only; no destination was created. The embedded SHA-256 manifest is not authenticated and cannot prove who created the archive. Retain the separately reported whole-archive SHA-256 in a trusted location to detect later archive replacement or corruption.".into()],
             ..Outcome::default()
         });
     }
@@ -1670,7 +1670,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
             "EXIF values may disclose GPS coordinates, device identifiers, timestamps or other sensitive information. The report is bounded and should be reviewed before sharing."
                 .into()
         } else if r.operation == "backup-verify" {
-            "Verification checks file bytes against the SHA-256 values in the embedded manifest. The manifest is not signed or authenticated, so this cannot establish who created the archive."
+            "Verification checks file bytes against the SHA-256 values in the embedded manifest and reports a whole-archive SHA-256. Retain the archive digest separately in a trusted location to detect replacement or later changes; neither digest establishes who created the archive."
                 .into()
         } else if r.operation == "hex-preview" {
             "The report contains raw file bytes. Review it before sharing.".into()
