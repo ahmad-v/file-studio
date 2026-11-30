@@ -47,8 +47,8 @@ pub const OPERATIONS: &[Operation] = &[
     Operation { id: "wav-strip-metadata", label: "Remove supported WAV metadata", hint: "Create a new .wav with RIFF LIST/INFO and Broadcast Wave bext chunks removed. Other metadata chunks remain; the audio data chunk is preserved byte-for-byte. Existing files are never overwritten." },
     Operation { id: "flac-metadata", label: "Inspect FLAC metadata", hint: "Inspect bounded Vorbis comments and count picture blocks in a FLAC file. Other metadata blocks are retained and not interpreted." },
     Operation { id: "flac-strip-metadata", label: "Remove supported FLAC metadata", hint: "Create a new .flac with Vorbis comment and embedded picture blocks removed. Audio frames and other metadata blocks are copied; this is selective cleanup, not a guarantee of anonymity." },
-    Operation { id: "mp3-metadata", label: "Inspect MP3 ID3 metadata", hint: "Inspect bounded ID3v2 text frames where supported and ID3v1 fields. Other trailing tags and metadata are reported as unsupported." },
-    Operation { id: "mp3-strip-metadata", label: "Remove supported MP3 metadata", hint: "Copy an MP3 without a leading ID3v2 tag or trailing ID3v1 tag. Audio frames are preserved byte-for-byte; APE tags and other metadata may remain." },
+    Operation { id: "mp3-metadata", label: "Inspect MP3 metadata", hint: "Inspect bounded ID3v2 text frames, ID3v1 fields and trailing APEv2 items. Binary and external APEv2 values are identified but not decoded." },
+    Operation { id: "mp3-strip-metadata", label: "Remove supported MP3 metadata", hint: "Copy an MP3 without a leading ID3v2 tag, trailing APEv2 tag or trailing ID3v1 tag. The intervening MPEG bytes are preserved byte-for-byte; nonstandard tags and other metadata may remain." },
     Operation { id: "exif-metadata", label: "Inspect EXIF fields", hint: "Read bounded EXIF fields from supported JPEG, TIFF, HEIF/HEIC/AVIF, PNG or WebP files. GPS and device fields can be sensitive. Optional JSON output." },
     Operation {
         id: "hex-preview",
@@ -1226,7 +1226,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         return Ok(Outcome {
             preview: serde_json::to_string_pretty(&report)?,
             written: Some(r.output),
-            warnings: vec!["Removed the leading ID3v2 tag and trailing ID3v1 tag only. APEv2 tags, ID3 tags placed elsewhere, stream metadata, filesystem attributes, and audio-carried information may remain. The source was preserved; this selective operation is not a guarantee of anonymity.".into()],
+            warnings: vec!["Removed the leading ID3v2 tag and supported trailing APEv2 and ID3v1 tags only. Nonstandard tag locations, stream metadata, filesystem attributes, and audio-carried information may remain. The source was preserved; this selective operation is not a guarantee of anonymity.".into()],
             ..Outcome::default()
         });
     }
