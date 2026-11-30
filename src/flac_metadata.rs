@@ -67,13 +67,13 @@ pub fn process(input: &Path, output: Option<&Path>, job: &Job) -> Result<Value> 
                     if append_limited(&mut comments, fields) {
                         warnings.push("Total FLAC comment result limit reached".into());
                     }
-                    if !vendor.is_empty() {
-                        if append_limited(
+                    if !vendor.is_empty()
+                        && append_limited(
                             &mut comments,
                             vec![json!({"key":"VENDOR","value":vendor})],
-                        ) {
-                            warnings.push("Total FLAC comment result limit reached".into());
-                        }
+                        )
+                    {
+                        warnings.push("Total FLAC comment result limit reached".into());
                     }
                     if limited {
                         warnings.push("Vorbis comment field or value limit reached".into());
