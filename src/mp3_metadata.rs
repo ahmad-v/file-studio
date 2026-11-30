@@ -169,16 +169,20 @@ fn parse_apev2(file: &mut File, end: u64, job: &Job) -> Result<Option<ApeV2>> {
             "APEv2 tag is outside the supported size limits",
         ));
     }
-    let start = footer
+    let items_start = footer
         .checked_add(32)
         .and_then(|value| value.checked_sub(u64::from(size)))
         .ok_or_else(|| Error::input("APEv2 tag length exceeds the file"))?;
     let has_header = flags & 0x8000_0000 != 0;
-    if has_header {
-        let header_start = start
+    let tag_start = if has_header {
+        items_start
             .checked_sub(32)
-            .ok_or_else(|| Error::input("APEv2 header is missing"))?;
-        file.seek(SeekFrom::Start(header_start))?;
+            .ok_or_else(|| Error::input("APEv2 header is missing"))?
+    } else {
+        items_start
+    };
+    if has_header {
+        file.seek(SeekFrom::Start(tag_start))?;
         let mut header = [0u8; 32];
         file.read_exact(&mut header)?;
         if &header[..8] != b"APETAGEX"
@@ -197,7 +201,7 @@ fn parse_apev2(file: &mut File, end: u64, job: &Job) -> Result<Option<ApeV2>> {
         ));
     }
     let items_end = footer;
-    let mut cursor = start;
+    let mut cursor = items_start;
     let mut fields = Vec::new();
     for _ in 0..count {
         job.check()?;
@@ -282,7 +286,7 @@ fn parse_apev2(file: &mut File, end: u64, job: &Job) -> Result<Option<ApeV2>> {
         size,
         items: count as usize,
         has_header,
-        start,
+        start: tag_start,
         fields,
     }))
 }
