@@ -158,6 +158,20 @@
       "fixture_status": "Synthetic source-preservation, retained audio/unknown blocks, collision and malformed-container fixtures added; hosted verification pending"
     },
     {
+      "operation": "mp3-metadata",
+      "description": "Bounded ID3v2.3/v2.4 text-frame, ID3v1 and trailing APEv2 item inspection with initial MPEG Layer III frame-header validation",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic ID3, APEv2 header/footer, UTF-8 text, malformed count/value, source-preservation and no-overwrite fixtures added; hosted verification pending for this revision"
+    },
+    {
+      "operation": "mp3-strip-metadata",
+      "description": "Copy-on-write removal of a leading ID3v2 tag and trailing APEv2/ID3v1 tags while preserving intervening MPEG bytes",
+      "status": "implemented-unverified",
+      "targets": [],
+      "fixture_status": "Synthetic byte-preservation, APEv2 optional-header, source-preservation, collision and malformed-tag fixtures added; hosted verification pending for this revision"
+    },
+    {
       "operation": "hex-preview",
       "description": "Bounded file window with hex and printable ASCII",
       "status": "implemented-unverified",
