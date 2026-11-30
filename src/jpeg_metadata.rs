@@ -243,14 +243,14 @@ fn check_segment_limit(count: usize) -> Result<()> {
 /// JPEG APP1 segment. `roxmltree` handles XML syntax; this layer reports
 /// element and attribute values without attempting to interpret every XMP
 /// namespace or RDF datatype.
-fn parse_xmp(packet: &[u8], job: &Job) -> Result<Vec<Value>> {
+pub(crate) fn parse_xmp(packet: &[u8], job: &Job) -> Result<Vec<Value>> {
     if packet.is_empty() {
         return Ok(Vec::new());
     }
     let text = std::str::from_utf8(packet)
-        .map_err(|_| Error::input("JPEG XMP packet is not valid UTF-8 XML"))?;
+        .map_err(|_| Error::input("XMP packet is not valid UTF-8 XML"))?;
     let document = roxmltree::Document::parse(text)
-        .map_err(|error| Error::input(format!("JPEG XMP XML is malformed: {error}")))?;
+        .map_err(|error| Error::input(format!("XMP XML is malformed: {error}")))?;
     let mut fields = Vec::new();
     for node in document.descendants().filter(|node| node.is_element()) {
         job.check()?;

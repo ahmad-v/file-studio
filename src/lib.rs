@@ -14,6 +14,7 @@ mod png_metadata;
 mod signature;
 mod tar_archive;
 mod wave_metadata;
+mod xmp_metadata;
 use localwright_core::*;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -40,6 +41,7 @@ pub const OPERATIONS: &[Operation] = &[
         hint: "Remove PNG text and EXIF chunks from a copy. Choose a new .png output.",
     },
     Operation { id: "jpeg-metadata", label: "Inspect JPEG metadata segments", hint: "Inspect recognized JPEG EXIF, bounded XMP XML properties and IPTC-IIM values inside Photoshop APP13 resources without decoding pixels. Optional JSON output." },
+    Operation { id: "xmp-metadata", label: "Inspect XMP sidecar", hint: "Inspect bounded XML element and attribute values in a standalone .xmp sidecar. This does not inspect associated files or perform metadata removal." },
     Operation { id: "jpeg-strip-metadata", label: "Remove supported JPEG metadata", hint: "Copy a JPEG without recognized EXIF, XMP and Photoshop/IPTC APP segments. Choose a new .jpg or .jpeg output; other segments and scan data are preserved." },
     Operation { id: "office-metadata", label: "Inspect Office package properties", hint: "Inspect bounded core, extended, and custom property XML in transitional .docx, .xlsx, and .pptx packages. Other package metadata is reported as unsupported." },
     Operation { id: "office-strip-metadata", label: "Remove Office package properties", hint: "Create a new .docx, .xlsx, or .pptx with recognized docProps properties emptied. ZIP payloads are bounded; custom XML, document comments, tracked revisions, and embedded metadata are outside this cleanup." },
@@ -1437,6 +1439,7 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
             });
         }
         "jpeg-metadata" => jpeg_metadata::process(&r.input, None, &j)?,
+        "xmp-metadata" => xmp_metadata::inspect(&r.input, &j)?,
         "office-metadata" => office_metadata::inspect(&r.input, &j)?,
         "wav-metadata" => wave_metadata::process(&r.input, None, &j)?,
         "flac-metadata" => flac_metadata::process(&r.input, None, &j)?,
@@ -1692,6 +1695,9 @@ pub fn handle(r: Request, j: Job) -> Result<Outcome> {
         } else if r.operation == "jpeg-metadata" {
             "Reports recognized JPEG APP segment counts and bounded XMP/IPTC-IIM values where the packet structures are valid. Other metadata, later segments, unknown encodings and proprietary variants may not be decoded."
                 .into()
+        } else if r.operation == "xmp-metadata" {
+            "Reports bounded XML values from a standalone XMP sidecar only. The result does not inspect or sanitize any associated image or document."
+                .into()
         } else if r.operation == "exif-metadata" {
             "EXIF values may disclose GPS coordinates, device identifiers, timestamps or other sensitive information. The report is bounded and should be reviewed before sharing."
                 .into()
@@ -1802,6 +1808,34 @@ fn resolve_catalogue_selection(root: &Path, relative: &str) -> Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn standalone_xmp_inspection_is_registered_and_runnable() {
+        let directory = tempfile::tempdir().unwrap();
+        let input = directory.path().join("properties.xmp");
+        fs::write(
+            &input,
+            br#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description xmlns:dc="http://purl.org/dc/elements/1.1/" dc:title="Study notes"/></rdf:RDF></x:xmpmeta>"#,
+        )
+        .unwrap();
+        assert!(OPERATIONS
+            .iter()
+            .any(|operation| operation.id == "xmp-metadata"));
+        let outcome = handle(
+            Request {
+                operation: "xmp-metadata".into(),
+                input,
+                ..Request::default()
+            },
+            Job::new(),
+        )
+        .unwrap();
+        assert!(outcome.preview.contains("Study notes"));
+        assert!(outcome
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("sidecar")));
+    }
+
     #[test]
     fn known_vector_and_scan() {
         let d = tempfile::tempdir().unwrap();
